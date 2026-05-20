@@ -899,15 +899,10 @@ public:
     return mayWriteLDSThroughDMA(MI) && !isAsync(MI);
   }
 
-  /// \returns true if \p MI creates an async operation.
-  bool isAsync(const MachineInstr &MI) const {
-    if (!isLDSDMA(MI))
-      return false;
-    if (usesASYNC_CNT(MI) || usesTENSOR_CNT(MI))
-      return true;
-    const MachineOperand *Async = getNamedOperand(MI, AMDGPU::OpName::IsAsync);
-    return Async && (Async->getImm());
-  }
+  /// \returns true if \p MI initiates an operation tracked by async marks.
+  /// This includes GFX9/GFX10 async loads to LDS and LDS DMA instructions
+  /// that use ASYNC_CNT or TENSOR_CNT.
+  bool isAsync(const MachineInstr &MI) const;
 
   /// \returns the asyncmark stage that the async operation initiated by \p MI
   /// belongs to, or no stage if \p MI does not initiate an async operation.
@@ -1996,6 +1991,15 @@ namespace AMDGPU {
   /// \returns \p Opcode if it is an Addr64 opcode, otherwise -1.
   LLVM_READONLY
   int32_t getIfAddr64Inst(uint32_t Opcode);
+
+  /// Returns the GFX9GFX10Async sibling of a load-to-LDS opcode (MUBUF or
+  /// FLAT), or -1 if \p Opcode has no such sibling.
+  LLVM_READONLY
+  int32_t getGFX9GFX10AsyncOp(uint32_t Opcode);
+
+  /// Inverse of getGFX9GFX10AsyncOp.
+  LLVM_READONLY
+  int32_t getGFX9GFX10NonAsyncOp(uint32_t Opcode);
 
   LLVM_READONLY
   int32_t getSOPKOp(uint32_t Opcode);

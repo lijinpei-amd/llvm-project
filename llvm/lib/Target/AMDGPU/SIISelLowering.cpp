@@ -12645,10 +12645,7 @@ SDValue SITargetLowering::handleD16VData(SDValue VData, SelectionDAG &DAG,
   return VData;
 }
 
-static bool isAsyncLDSDMA(Intrinsic::ID Intr) {
-  if (const AMDGPU::BufferIntrinsicInfo *BufInfo =
-          AMDGPU::lookupBufferIntrinsic(Intr))
-    return BufInfo->IsAsync;
+static bool isGFX9GFX10Async(Intrinsic::ID Intr) {
   switch (Intr) {
   case Intrinsic::amdgcn_load_async_to_lds:
   case Intrinsic::amdgcn_global_load_async_lds:
@@ -12767,6 +12764,12 @@ SDValue SITargetLowering::lowerBufferIntrinsicVoid(
       break;
     }
 
+    if (Info.IsAsync) {
+      int AsyncOpc = AMDGPU::getGFX9GFX10AsyncOp(Opc);
+      assert(AsyncOpc != -1 && "GFX9GFX10Async sibling missing");
+      Opc = AsyncOpc;
+    }
+
     SDValue M0Val = copyToM0(DAG, Chain, DL, GetArg(*Info.getLDSPtrArg()));
 
     SmallVector<SDValue, 8> Ops;
@@ -12792,10 +12795,9 @@ SDValue SITargetLowering::lowerBufferIntrinsicVoid(
         Aux & (IsGFX12Plus ? AMDGPU::CPol::SWZ : AMDGPU::CPol::SWZ_pregfx12)
             ? 1
             : 0,
-        DL, MVT::i8));                                               // swz
-    Ops.push_back(DAG.getTargetConstant(Info.IsAsync, DL, MVT::i8)); // async
-    Ops.push_back(M0Val.getValue(0));                                // Chain
-    Ops.push_back(M0Val.getValue(1));                                // Glue
+        DL, MVT::i8));                // swz
+    Ops.push_back(M0Val.getValue(0)); // Chain
+    Ops.push_back(M0Val.getValue(1)); // Glue
 
     auto *Load = DAG.getMachineNode(Opc, DL, M->getVTList(), Ops);
     DAG.setNodeMemRefs(Load, M->memoperands());
@@ -12944,13 +12946,17 @@ SDValue SITargetLowering::LowerINTRINSIC_VOID(SDValue Op,
       Ops.push_back(VOffset);
     }
 
+    if (isGFX9GFX10Async(IntrinsicID)) {
+      int AsyncOpc = AMDGPU::getGFX9GFX10AsyncOp(Opc);
+      assert(AsyncOpc != -1 && "GFX9GFX10Async sibling missing");
+      Opc = AsyncOpc;
+    }
+
     Ops.push_back(Op.getOperand(5));  // Offset
 
     unsigned Aux = Op.getConstantOperandVal(6);
     Ops.push_back(DAG.getTargetConstant(Aux & ~AMDGPU::CPol::VIRTUAL_BITS, DL,
                                         MVT::i32)); // CPol
-    Ops.push_back(
-        DAG.getTargetConstant(isAsyncLDSDMA(IntrinsicID), DL, MVT::i8));
 
     Ops.push_back(M0Val.getValue(0)); // Chain
     Ops.push_back(M0Val.getValue(1)); // Glue

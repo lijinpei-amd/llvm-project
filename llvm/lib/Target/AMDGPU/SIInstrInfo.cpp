@@ -4993,6 +4993,15 @@ bool SIInstrInfo::mayAccessLDSThroughFlat(const MachineInstr &MI,
   return false;
 }
 
+bool SIInstrInfo::isAsync(const MachineInstr &MI) const {
+  if (!isLDSDMA(MI))
+    return false;
+  if (usesASYNC_CNT(MI) || usesTENSOR_CNT(MI))
+    return true;
+  // Having a non-async sibling means MI is itself a GFX9GFX10 _ASYNC pseudo.
+  return AMDGPU::getGFX9GFX10NonAsyncOp(MI.getOpcode()) != -1;
+}
+
 AMDGPU::AsyncStages SIInstrInfo::getAsyncStage(const MachineInstr &MI) const {
   if (!isAsync(MI))
     return AMDGPU::AsyncStages::NONE;
@@ -11210,6 +11219,10 @@ int SIInstrInfo::pseudoToMCOpcode(int Opcode) const {
     int MFMAOp = AMDGPU::getMFMAEarlyClobberOp(Opcode);
     if (MFMAOp != -1)
       Opcode = MFMAOp;
+  } else if (int NonAsync = AMDGPU::getGFX9GFX10NonAsyncOp(Opcode);
+             NonAsync != -1) {
+    // GFX9GFX10Async pseudos share the encoding of their non-async sibling.
+    Opcode = NonAsync;
   }
 
   // All export pseudos share the same real instructions.
