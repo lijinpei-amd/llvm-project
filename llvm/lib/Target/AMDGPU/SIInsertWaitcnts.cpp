@@ -1027,9 +1027,9 @@ void WaitcntBrackets::updateByEvent(HWEvents E, MachineInstr &Inst) {
       PendingEvents -= OtherEvent;
     }
     for (const MachineOperand &Op : Inst.all_uses()) {
-      // Async ops have an implicit use of ASYNCcnt, which is not a real
-      // register.
-      if (Op.getReg() == AMDGPU::ASYNCcnt)
+      // These implicit operands do not name hardware registers.
+      if (Register Reg = Op.getReg();
+          Reg == AMDGPU::ASYNCcnt || Reg == AMDGPU::AsyncMarker)
         continue;
       setScoreByOperand(Op, T, CurrScore);
     }

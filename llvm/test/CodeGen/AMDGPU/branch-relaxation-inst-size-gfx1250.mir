@@ -98,8 +98,8 @@ body: |
   ; CHECK-NEXT: bb.1:
   ; CHECK-NEXT:   successors: %bb.2(0x80000000)
   ; CHECK-NEXT: {{  $}}
-  ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
-  ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+  ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
+  ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.2:
   ; CHECK-NEXT:   S_ENDPGM 0
@@ -109,8 +109,8 @@ body: |
     S_CBRANCH_SCC0 %bb.2, implicit $scc
 
   bb.1:
-    GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
-    GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+    GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
+    GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
 
   bb.2:
     S_ENDPGM 0

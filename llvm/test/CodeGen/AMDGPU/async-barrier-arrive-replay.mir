@@ -32,7 +32,7 @@ body: |
     ; ON-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
     ; ON-NEXT: S_CMP_EQ_U32 $sgpr0, 0, implicit-def $scc
     ; ON-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
     ; ON-NEXT: $sgpr1 = S_CSELECT_B32 1, 0, implicit $scc
     ; ON-NEXT: S_ENDPGM 0
     ;
@@ -69,7 +69,7 @@ body: |
     ; ON-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
     ; ON-NEXT: $exec_lo = S_MOV_B32 0
     ; ON-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
     ; ON-NEXT: S_WAIT_XCNT 0
     ; ON-NEXT: $exec_lo = S_MOV_B32 -1
     ; ON-NEXT: S_ENDPGM 0
@@ -101,16 +101,16 @@ body: |
     ; ON-NEXT: $sgpr64_sgpr65 = S_MOV_B64 0
     ; ON-NEXT: V_NOP_e32 implicit $exec
     ; ON-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     ; ON-NEXT: S_ENDPGM 0
     ;
     ; OFF-LABEL: name: no_arrive
     ; OFF: $sgpr64_sgpr65 = S_MOV_B64 0
     ; OFF-NEXT: V_NOP_e32 implicit $exec
     ; OFF-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
-    ; OFF-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    ; OFF-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     ; OFF-NEXT: S_ENDPGM 0
-    GLOBAL_LOAD_ASYNC_TO_LDS_B32 undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    GLOBAL_LOAD_ASYNC_TO_LDS_B32 undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     S_ENDPGM 0
 ...
 
@@ -130,14 +130,14 @@ body: |
   ; ON-NEXT:   V_NOP_e32 implicit $exec
   ; ON-NEXT:   GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
   ; ON-NEXT:   DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-  ; ON-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+  ; ON-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
   ; ON-NEXT:   S_BRANCH %bb.1
   ; ON-NEXT: {{  $}}
   ; ON-NEXT: bb.1:
   ; ON-NEXT:   liveins: $vgpr0
   ; ON-NEXT: {{  $}}
   ; ON-NEXT:   DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-  ; ON-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+  ; ON-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
   ; ON-NEXT:   S_ENDPGM 0
   ;
   ; OFF-LABEL: name: multiple_arrivals
@@ -183,9 +183,9 @@ body: |
     ; ON-NEXT: $sgpr64_sgpr65 = S_MOV_B64 0
     ; ON-NEXT: V_NOP_e32 implicit $exec
     ; ON-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     ; ON-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
     ; ON-NEXT: S_WAIT_ASYNCCNT 1, implicit $asynccnt, implicit-def $asynccnt
     ; ON-NEXT: S_ENDPGM 0
     ;
@@ -195,11 +195,11 @@ body: |
     ; OFF-NEXT: $sgpr64_sgpr65 = S_MOV_B64 0
     ; OFF-NEXT: V_NOP_e32 implicit $exec
     ; OFF-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
-    ; OFF-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    ; OFF-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     ; OFF-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
     ; OFF-NEXT: S_WAIT_ASYNCCNT 1, implicit $asynccnt, implicit-def $asynccnt
     ; OFF-NEXT: S_ENDPGM 0
-    GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
     S_WAIT_ASYNCCNT 1, implicit $asynccnt, implicit-def $asynccnt
     S_ENDPGM 0
@@ -222,9 +222,9 @@ body: |
     ; ON-NEXT: V_NOP_e32 implicit $exec
     ; ON-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
     ; ON-NEXT: S_SETREG_IMM32_B32 2, 2074, implicit-def $mode, implicit $mode
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     ; ON-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
+    ; ON-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
     ; ON-NEXT: S_WAIT_ASYNCCNT 1, implicit $asynccnt, implicit-def $asynccnt
     ; ON-NEXT: S_ENDPGM 0
     ;
@@ -235,11 +235,11 @@ body: |
     ; OFF-NEXT: V_NOP_e32 implicit $exec
     ; OFF-NEXT: GLOBAL_PREFETCH_B8_SADDR $sgpr64_sgpr65, undef $vgpr0, 0, 8, implicit $exec
     ; OFF-NEXT: S_SETREG_IMM32_B32 2, 2074, implicit-def $mode, implicit $mode
-    ; OFF-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    ; OFF-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     ; OFF-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
     ; OFF-NEXT: S_WAIT_ASYNCCNT 1, implicit $asynccnt, implicit-def $asynccnt
     ; OFF-NEXT: S_ENDPGM 0
-    GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt
+    GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit $exec, implicit-def $asynccnt, implicit $asynccnt, implicit $asyncmarker
     DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
     S_WAIT_ASYNCCNT 1, implicit $asynccnt, implicit-def $asynccnt
     S_ENDPGM 0

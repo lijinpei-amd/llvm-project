@@ -20,15 +20,15 @@ body: |
     ; CLAUSE: liveins: $vgpr0, $vgpr0_vgpr1
     ; CLAUSE-NEXT: {{  $}}
     ; CLAUSE-NEXT: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    ; CLAUSE-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit-def $sgpr105
-    ; CLAUSE-NEXT: BUNDLE implicit-def $asynccnt, implicit $vgpr0, implicit $vgpr0_vgpr1, implicit $exec, implicit $asynccnt {
+    ; CLAUSE-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay undef $vgpr0, undef $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker, implicit-def $sgpr105
+    ; CLAUSE-NEXT: BUNDLE implicit-def $asynccnt, implicit $vgpr0, implicit $vgpr0_vgpr1, implicit $exec, implicit $asynccnt, implicit $asyncmarker {
     ; CLAUSE-NEXT:   S_CLAUSE 1
-    ; CLAUSE-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt
+    ; CLAUSE-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker
     ; CLAUSE-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit internal $asynccnt
     ; CLAUSE-NEXT: }
     ; CLAUSE-NEXT: S_ENDPGM 0
     DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr0, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt
-    GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt
+    GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker
+    GLOBAL_LOAD_ASYNC_TO_LDS_B8 $vgpr0, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker
     S_ENDPGM 0
 ...

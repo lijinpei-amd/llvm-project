@@ -2296,7 +2296,7 @@ class VIMAGE_TENSOR_Pseudo_Base<dag outs, dag ins> : InstSI<outs, ins, "", []> {
   let maybeAtomic = 0;
   let TENSOR_CNT = 1;
   let mayLoad = 1;
-  let Uses = [EXEC, TENSORcnt];
+  let Uses = [EXEC, TENSORcnt, AsyncMarker];
   let Defs = [TENSORcnt];
   let UseNamedOperandTable = 1;
   let hasSideEffects = 0;
