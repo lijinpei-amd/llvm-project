@@ -5,23 +5,23 @@
 #--- mark.mir
 # MARK: *** Bad machine code: invalid asyncmark stage mask ***
 # MARK-NEXT: - function:    asyncmark_mask_out_of_range
-# MARK: ASYNCMARK 2048
+# MARK: ASYNCMARK 2048, implicit-def $asyncmarker, implicit $asyncmarker
 ---
 name: asyncmark_mask_out_of_range
 body: |
   bb.0:
-    ASYNCMARK 2048
+    ASYNCMARK 2048, implicit-def $asyncmarker, implicit $asyncmarker
     S_ENDPGM 0
 ...
 
 #--- wait.mir
 # WAIT: *** Bad machine code: invalid asyncmark stage mask ***
 # WAIT-NEXT: - function:    wait_asyncmark_mask_out_of_range
-# WAIT: WAIT_ASYNCMARK 0, 4096
+# WAIT: WAIT_ASYNCMARK 0, 4096, implicit-def $asyncmarker, implicit $asyncmarker
 ---
 name: wait_asyncmark_mask_out_of_range
 body: |
   bb.0:
-    WAIT_ASYNCMARK 0, 4096
+    WAIT_ASYNCMARK 0, 4096, implicit-def $asyncmarker, implicit $asyncmarker
     S_ENDPGM 0
 ...

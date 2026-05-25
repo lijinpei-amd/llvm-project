@@ -32,8 +32,8 @@ define amdgpu_kernel void @wait_tensor_ignores_async(<4 x i32> %sd, <8 x i32> %t
 ; SDAG-NEXT:    s_wait_kmcnt 0x0
 ; SDAG-NEXT:    s_and_b32 s5, s8, 0xffff
 ; SDAG-NEXT:    s_and_b32 s4, s4, s8
-; SDAG-NEXT:    v_mov_b32_e32 v1, s18
 ; SDAG-NEXT:    s_cmp_eq_u32 s5, 0xffff
+; SDAG-NEXT:    v_mov_b32_e32 v1, s18
 ; SDAG-NEXT:    s_cselect_b32 s8, s4, s8
 ; SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
 ; SDAG-NEXT:    tensor_load_to_lds s[0:3], s[8:15]
@@ -66,8 +66,8 @@ define amdgpu_kernel void @wait_tensor_ignores_async(<4 x i32> %sd, <8 x i32> %t
 ; GISEL-NEXT:    s_wait_kmcnt 0x0
 ; GISEL-NEXT:    s_and_b32 s5, s8, 0xffff
 ; GISEL-NEXT:    s_and_b32 s4, s4, s8
-; GISEL-NEXT:    v_mov_b32_e32 v1, s18
 ; GISEL-NEXT:    s_cmp_eq_u32 s5, 0xffff
+; GISEL-NEXT:    v_mov_b32_e32 v1, s18
 ; GISEL-NEXT:    s_cselect_b32 s8, s4, s8
 ; GISEL-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
 ; GISEL-NEXT:    tensor_load_to_lds s[0:3], s[8:15]
@@ -585,10 +585,10 @@ define amdgpu_kernel void @multi_stage_wait_unions_counters(<4 x i32> %sd, <8 x 
 ; SDAG-NEXT:    s_add_co_i32 s5, s18, 4
 ; SDAG-NEXT:    s_and_b32 s6, s8, 0xffff
 ; SDAG-NEXT:    s_and_b32 s4, s4, s8
-; SDAG-NEXT:    v_dual_mov_b32 v2, s5 :: v_dual_mov_b32 v1, s18
 ; SDAG-NEXT:    s_cmp_eq_u32 s6, 0xffff
+; SDAG-NEXT:    v_mov_b32_e32 v2, s5
 ; SDAG-NEXT:    s_cselect_b32 s8, s4, s8
-; SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
+; SDAG-NEXT:    v_mov_b32_e32 v1, s18
 ; SDAG-NEXT:    tensor_load_to_lds s[0:3], s[8:15]
 ; SDAG-NEXT:    ; asyncmark(stages=TENSOR)
 ; SDAG-NEXT:    s_clause 0x1
@@ -624,10 +624,10 @@ define amdgpu_kernel void @multi_stage_wait_unions_counters(<4 x i32> %sd, <8 x 
 ; GISEL-NEXT:    s_add_co_u32 s5, s18, 4
 ; GISEL-NEXT:    s_and_b32 s6, s8, 0xffff
 ; GISEL-NEXT:    s_and_b32 s4, s4, s8
-; GISEL-NEXT:    v_dual_mov_b32 v2, s5 :: v_dual_mov_b32 v1, s18
 ; GISEL-NEXT:    s_cmp_eq_u32 s6, 0xffff
+; GISEL-NEXT:    v_mov_b32_e32 v2, s5
 ; GISEL-NEXT:    s_cselect_b32 s8, s4, s8
-; GISEL-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
+; GISEL-NEXT:    v_mov_b32_e32 v1, s18
 ; GISEL-NEXT:    tensor_load_to_lds s[0:3], s[8:15]
 ; GISEL-NEXT:    ; asyncmark(stages=TENSOR)
 ; GISEL-NEXT:    s_clause 0x1
@@ -698,16 +698,15 @@ define amdgpu_kernel void @loop_wait_then_mark_same_stage(<4 x i32> %sd, <8 x i3
 ; SDAG-NEXT:    tensor_load_to_lds s[16:19], s[8:15]
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s4
 ; SDAG-NEXT:    ; asyncmark(stages=TENSOR)
+; SDAG-NEXT:    s_mov_b32 s4, 0
+; SDAG-NEXT:    s_mov_b32 s5, s2
 ; SDAG-NEXT:    s_clause 0x1
 ; SDAG-NEXT:    global_load_async_to_lds_b32 v2, v0, s[0:1] offset:4
 ; SDAG-NEXT:    ; asyncmark(stages=GLOBAL_LOAD_ASYNC_TO_LDS)
 ; SDAG-NEXT:    global_load_async_to_lds_b32 v3, v0, s[0:1] offset:8
-; SDAG-NEXT:    s_mov_b32 s4, 0
-; SDAG-NEXT:    s_mov_b32 s5, s2
 ; SDAG-NEXT:    ; asyncmark(stages=GLOBAL_LOAD_ASYNC_TO_LDS)
 ; SDAG-NEXT:  .LBB8_1: ; %loop
 ; SDAG-NEXT:    ; =>This Inner Loop Header: Depth=1
-; SDAG-NEXT:    s_delay_alu instid0(SALU_CYCLE_1)
 ; SDAG-NEXT:    s_add_co_i32 s6, s5, 8
 ; SDAG-NEXT:    s_wait_xcnt 0x0
 ; SDAG-NEXT:    v_dual_mov_b32 v2, s5 :: v_dual_mov_b32 v3, s6
@@ -759,13 +758,13 @@ define amdgpu_kernel void @loop_wait_then_mark_same_stage(<4 x i32> %sd, <8 x i3
 ; GISEL-NEXT:    tensor_load_to_lds s[16:19], s[8:15]
 ; GISEL-NEXT:    v_mov_b32_e32 v2, s4
 ; GISEL-NEXT:    ; asyncmark(stages=TENSOR)
+; GISEL-NEXT:    s_mov_b32 s5, 0
+; GISEL-NEXT:    s_mov_b32 s6, s2
+; GISEL-NEXT:    s_mov_b32 s4, 0
 ; GISEL-NEXT:    s_clause 0x1
 ; GISEL-NEXT:    global_load_async_to_lds_b32 v1, v0, s[0:1] offset:4
 ; GISEL-NEXT:    ; asyncmark(stages=GLOBAL_LOAD_ASYNC_TO_LDS)
 ; GISEL-NEXT:    global_load_async_to_lds_b32 v2, v0, s[0:1] offset:8
-; GISEL-NEXT:    s_mov_b32 s5, 0
-; GISEL-NEXT:    s_mov_b32 s6, s2
-; GISEL-NEXT:    s_mov_b32 s4, 0
 ; GISEL-NEXT:    ; asyncmark(stages=GLOBAL_LOAD_ASYNC_TO_LDS)
 ; GISEL-NEXT:  .LBB8_1: ; %loop
 ; GISEL-NEXT:    ; =>This Inner Loop Header: Depth=1

@@ -19,21 +19,21 @@ body: |
     ; CHECK-LABEL: name: replay_load_stage
     ; CHECK: DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64
     ; CHECK-NEXT: GLOBAL_LOAD_ASYNC_TO_LDS_B8_replay
-    ; CHECK-NEXT: ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+    ; CHECK-NEXT: ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $asyncmarker, implicit $asyncmarker
     ; CHECK-NEXT: GLOBAL_STORE_ASYNC_FROM_LDS_B32
-    ; CHECK-NEXT: ASYNCMARK .GLOBAL_STORE_ASYNC_FROM_LDS
-    ; CHECK-NEXT: WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS
+    ; CHECK-NEXT: ASYNCMARK .GLOBAL_STORE_ASYNC_FROM_LDS, implicit-def $asyncmarker, implicit $asyncmarker
+    ; CHECK-NEXT: WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $asyncmarker, implicit $asyncmarker
     ; CHECK-NEXT: S_WAIT_ASYNCCNT 0
     ; CHECK-NEXT: S_NOP 0
-    ; CHECK-NEXT: WAIT_ASYNCMARK 0, .GLOBAL_STORE_ASYNC_FROM_LDS
+    ; CHECK-NEXT: WAIT_ASYNCMARK 0, .GLOBAL_STORE_ASYNC_FROM_LDS, implicit-def $asyncmarker, implicit $asyncmarker
     ; CHECK-NEXT: S_ENDPGM 0
 
     DS_ATOMIC_ASYNC_BARRIER_ARRIVE_B64 $vgpr2, 0, 0, implicit-def $asynccnt, implicit $asynccnt, implicit $exec
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $asyncmarker, implicit $asyncmarker
     GLOBAL_STORE_ASYNC_FROM_LDS_B32 $vgpr0_vgpr1, $vgpr2, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt, implicit $asyncmarker
-    ASYNCMARK 8
-    WAIT_ASYNCMARK 0, 2
+    ASYNCMARK 8, implicit-def $asyncmarker, implicit $asyncmarker
+    WAIT_ASYNCMARK 0, 2, implicit-def $asyncmarker, implicit $asyncmarker
     S_NOP 0
-    WAIT_ASYNCMARK 0, 8
+    WAIT_ASYNCMARK 0, 8, implicit-def $asyncmarker, implicit $asyncmarker
     S_ENDPGM 0
 ...
