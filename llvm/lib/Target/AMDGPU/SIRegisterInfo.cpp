@@ -485,6 +485,15 @@ SIRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
   // equivalent AV class. If used one, the verifier will crash after
   // RegBankSelect in the GISel flow. The aligned regclasses are not fully given
   // until Instruction selection.
+  // Under "amdgpu-ds-read-agpr" an AGPR class was chosen on purpose for an LDS
+  // read, a buffer load, or its propagation chain (see AMDGPUPrepareAGPRAlloc).
+  // Inflating it to AV would let the coalescer move the definition back into a
+  // VGPR, undoing the transform. VGPR classes still inflate normally, so only
+  // the forced registers are pinned.
+  if (isAGPRClass(RC) &&
+      MF.getFunction().hasFnAttribute("amdgpu-ds-read-agpr"))
+    return RC;
+
   if (ST.hasMAIInsts() && (isVGPRClass(RC) || isAGPRClass(RC))) {
     if (RC == &AMDGPU::VGPR_32RegClass || RC == &AMDGPU::AGPR_32RegClass)
       return &AMDGPU::AV_32RegClass;
@@ -531,6 +540,25 @@ SIRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
   }
 
   return TargetRegisterInfo::getLargestLegalSuperClass(RC, MF);
+}
+
+/// Under "amdgpu-ds-read-agpr" load results were deliberately given AGPR
+/// destinations (see AMDGPUPrepareAGPRAlloc). Coalescing across the AGPR/VGPR
+/// boundary can pull a definition back into a VGPR and silently undo the
+/// transform, so keep the forced destinations pinned through allocation.
+bool SIRegisterInfo::shouldCoalesce(MachineInstr *MI,
+                                    const TargetRegisterClass *SrcRC,
+                                    unsigned SubReg,
+                                    const TargetRegisterClass *DstRC,
+                                    unsigned DstSubReg,
+                                    const TargetRegisterClass *NewRC,
+                                    LiveIntervals &LIS) const {
+  if (MI->getMF()->getFunction().hasFnAttribute("amdgpu-ds-read-agpr") &&
+      (isAGPRClass(SrcRC) != isAGPRClass(DstRC)))
+    return false;
+
+  return TargetRegisterInfo::shouldCoalesce(MI, SrcRC, SubReg, DstRC, DstSubReg,
+                                            NewRC, LIS);
 }
 
 Register SIRegisterInfo::getFrameRegister(const MachineFunction &MF) const {
