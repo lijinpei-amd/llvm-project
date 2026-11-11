@@ -7,7 +7,7 @@
 ; RUN: llc -mtriple=amdgpu12.50-amd-amdpal -global-isel=0 < %s | FileCheck -check-prefix=GFX1250 %s
 ; RUN: llc -mtriple=amdgpu12.50-amd-amdpal -global-isel=1 < %s | FileCheck -check-prefix=GFX1250 %s
 
-; GFX9-ERR: in function @{{.*}}: llvm.amdgcn.wave.id requires target feature 'architected-sgprs'
+; GFX9-ERR: in function {{.*}}: llvm.amdgcn.wave.id requires target feature 'architected-sgprs'
 
 define amdgpu_cs void @test_wave_id(ptr addrspace(1) %out) {
 ; GFX9-LABEL: test_wave_id:

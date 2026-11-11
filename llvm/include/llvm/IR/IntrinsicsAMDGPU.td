@@ -3031,15 +3031,12 @@ def int_amdgcn_ds_read_tr6_b96     : AMDGPULoadIntrinsic<local_ptr_ty>;
 def int_amdgcn_ds_read_tr8_b64     : AMDGPULoadIntrinsic<local_ptr_ty>;
 def int_amdgcn_ds_read_tr16_b64    : AMDGPULoadIntrinsic<local_ptr_ty>;
 
-// gfx12+ dispatch info builtins/intrinsics.
-let TargetFeatures = "architected-sgprs" in {
 // i32 @llvm.amdgcn.wave.id(). Returns the ID of the wave within the workgroup
 // such that, lane_id + waveSize * wave.id is equal to
 // workitem.id.x + workgroup.size.x * (workitem.id.y + workgroup.size.y * workitem.id.z).
 def int_amdgcn_wave_id :
   ClangBuiltin<"__builtin_amdgcn_wave_id">,
   PureIntrinsic<[llvm_i32_ty], [], [NoUndef<RetIndex>]>;
-} // end TargetFeatures = "architected-sgprs"
 
 def int_amdgcn_s_prefetch_data :
   DefaultAttrsIntrinsic<[],

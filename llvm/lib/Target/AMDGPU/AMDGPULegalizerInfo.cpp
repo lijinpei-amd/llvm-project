@@ -8816,8 +8816,26 @@ bool AMDGPULegalizerInfo::legalizeIntrinsic(LegalizerHelper &Helper,
   case Intrinsic::amdgcn_cluster_workgroup_max_flat_id:
     return legalizeClusterWorkGroupValue(
         MI, B, AMDGPUFunctionArgInfo::CLUSTER_WORKGROUP_MAX_FLAT_ID);
-  case Intrinsic::amdgcn_wave_id:
-    return legalizeArchitectedSGPRRead(MI, B, AMDGPU::TTMP8, 25, 5);
+  case Intrinsic::amdgcn_wave_id: {
+    if (ST.hasArchitectedSGPRs())
+      return legalizeArchitectedSGPRRead(MI, B, AMDGPU::TTMP8, 25, 5);
+    const Function &F = B.getMF().getFunction();
+    if (ST.getMaxWorkitemID(F, 1) != 0 || ST.getMaxWorkitemID(F, 2) != 0)
+      return false;
+    LLT I32 = LLT::integer(32);
+    Register DstReg = MI.getOperand(0).getReg();
+    unsigned WaveSizeLog2 = ST.getWavefrontSizeLog2();
+    unsigned MaxWaveID = ST.getMaxWorkitemID(F, 0) >> WaveSizeLog2;
+    if (MaxWaveID == 0)
+      return replaceWithConstant(B, MI, 0);
+    auto TID = B.buildIntrinsic(Intrinsic::amdgcn_workitem_id_x, {I32});
+    auto WaveID = B.buildLShr(I32, TID, B.buildConstant(I32, WaveSizeLog2));
+    auto Uniform = B.buildIntrinsic(Intrinsic::amdgcn_readfirstlane, {I32})
+                       .addUse(WaveID.getReg(0));
+    B.buildAssertZExt(DstReg, Uniform, llvm::bit_width(MaxWaveID));
+    MI.eraseFromParent();
+    return true;
+  }
   case Intrinsic::amdgcn_lds_kernel_id:
     return legalizePreloadedArgIntrin(MI, MRI, B,
                                       AMDGPUFunctionArgInfo::LDS_KERNEL_ID);

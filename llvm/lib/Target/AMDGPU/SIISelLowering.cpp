@@ -11567,8 +11567,34 @@ SDValue SITargetLowering::LowerINTRINSIC_WO_CHAIN(SDValue Op,
   case Intrinsic::amdgcn_cluster_workgroup_max_flat_id:
     return lowerClusterWorkGroupValue(
         DAG, *MFI, VT, AMDGPUFunctionArgInfo::CLUSTER_WORKGROUP_MAX_FLAT_ID);
-  case Intrinsic::amdgcn_wave_id:
-    return lowerArchitectedSGPRRead(DAG, Op, AMDGPU::TTMP8, 25, 5);
+  case Intrinsic::amdgcn_wave_id: {
+    if (Subtarget->hasArchitectedSGPRs())
+      return lowerArchitectedSGPRRead(DAG, Op, AMDGPU::TTMP8, 25, 5);
+    MachineFunction &MF = DAG.getMachineFunction();
+    const Function &F = MF.getFunction();
+    if (Subtarget->getMaxWorkitemID(F, 1) != 0 ||
+        Subtarget->getMaxWorkitemID(F, 2) != 0) {
+      DAG.getContext()->diagnose(DiagnosticInfoUnsupported(
+          F, "llvm.amdgcn.wave.id requires target feature 'architected-sgprs'",
+          DL.getDebugLoc()));
+      return DAG.getUNDEF(VT);
+    }
+    unsigned WaveSizeLog2 = Subtarget->getWavefrontSizeLog2();
+    unsigned MaxWaveID = Subtarget->getMaxWorkitemID(F, 0) >> WaveSizeLog2;
+    if (MaxWaveID == 0)
+      return DAG.getConstant(0, DL, VT);
+    SDValue TID = lowerWorkitemID(DAG, Op, 0, MFI->getArgInfo().WorkItemIDX);
+    SDValue WaveID = DAG.getNode(ISD::SRL, DL, VT, TID,
+                                 DAG.getConstant(WaveSizeLog2, DL, VT));
+    WaveID = DAG.getNode(
+        ISD::INTRINSIC_WO_CHAIN, DL, VT,
+        DAG.getTargetConstant(Intrinsic::amdgcn_readfirstlane, DL, MVT::i32),
+        WaveID);
+    EVT SmallVT =
+        EVT::getIntegerVT(*DAG.getContext(), llvm::bit_width(MaxWaveID));
+    return DAG.getNode(ISD::AssertZext, DL, VT, WaveID,
+                       DAG.getValueType(SmallVT));
+  }
   case Intrinsic::amdgcn_lds_kernel_id: {
     if (MFI->isEntryFunction())
       return getLDSKernelId(DAG, DL);
