@@ -15,6 +15,7 @@
 #include "llvm/ADT/STLExtras.h"
 #include "llvm/ADT/StringRef.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/ErrorHandling.h"
 #include "llvm/Support/Printable.h"
 #include "llvm/Support/raw_ostream.h"
 #include <climits>
@@ -111,6 +112,27 @@ bool InsertionSchedule::isLegal(const SUnit &SU, int Cycle) const {
   return Model.canPlace(SU, Cycle, *this);
 }
 
+[[noreturn]] static void reportBrokenModel(const SUnit &SU) {
+  reportFatalInternalError("amdgpu-plumb-sched: the SlotModel breaks its "
+                           "contract, no legal cycle for SU(" +
+                           Twine(SU.NodeNum) + ")");
+}
+
+// First legal cycle from Start in direction Dir; the contract bounds the walk.
+int InsertionSchedule::scan(const SUnit &SU, int Start, int Dir) const {
+  int Bound = Start;
+  for (std::optional<int> C : Cycles)
+    if (C)
+      Bound = Dir > 0 ? std::max(Bound, *C) : std::min(Bound, *C);
+  Bound += Dir * int(Model.maxShadow() + 1);
+  for (int C = Start;; C += Dir) {
+    if (isLegal(SU, C))
+      return C;
+    if (C == Bound)
+      reportBrokenModel(SU);
+  }
+}
+
 // Moves Block by Delta cycles; false if two slot-taking SUnits collide.
 bool InsertionSchedule::shift(const BitVector &Block, int Delta) {
   for (unsigned I : Block.set_bits())
@@ -152,9 +174,13 @@ int InsertionSchedule::openGap(const SUnit &SU, int After) {
     Block[I] = Cycles[I] && (*Cycles[I] > After || Desc.test(I));
 
   const int Step = Model.maxShadow() + 1;
+  // The SlotModel contract makes two steps enough; the rest is margin.
+  constexpr int MaxSteps = 4;
   int K = 0;
   std::optional<int> C;
   while (!C) {
+    if (K == MaxSteps * Step)
+      reportBrokenModel(SU);
     K += Step;
     [[maybe_unused]] bool Moved = shift(Block, Step);
     assert(Moved && "Moving the block later cannot collide");
@@ -187,14 +213,10 @@ int InsertionSchedule::place(const SUnit &SU, unsigned Phase) {
   int C;
   if (E == NegInf && L == PosInf) {
     Scan = "asap";
-    C = Asap[N];
-    while (!isLegal(SU, C))
-      ++C;
+    C = scan(SU, Asap[N], 1);
   } else if (E == NegInf) {
     Scan = "down";
-    C = L;
-    while (!isLegal(SU, C))
-      --C;
+    C = scan(SU, L, -1);
   } else {
     assert(E <= L && "Empty dependence range");
     C = E;

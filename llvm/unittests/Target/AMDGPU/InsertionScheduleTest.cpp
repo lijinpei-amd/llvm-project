@@ -13,6 +13,7 @@
 #include "llvm/CodeGen/ScheduleDAG.h"
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
+#include <climits>
 #include <random>
 
 using namespace llvm;
@@ -22,16 +23,19 @@ namespace {
 
 class FakeSlotModel final : public SlotModel {
 public:
+  // Absolute cycles break the SlotModel contract; tests keep them few.
   DenseSet<int> Forbidden;
   DenseSet<unsigned> Free;
   unsigned MaxShadow = 2;
+  // Cycles above Ceiling are illegal, which breaks the SlotModel contract.
+  int Ceiling = INT_MAX;
 
   bool takesSlot(const SUnit &SU) const override {
     return !Free.contains(SU.NodeNum);
   }
   bool canPlace(const SUnit &, int Cycle,
                 const InsertionSchedule &) const override {
-    return !Forbidden.contains(Cycle);
+    return !Forbidden.contains(Cycle) && Cycle <= Ceiling;
   }
   unsigned maxShadow() const override { return MaxShadow; }
 };
@@ -133,6 +137,29 @@ TEST(InsertionSchedule, HandlesEdgesAgainstNodeNum) {
   EXPECT_EQ(S.getOrder(), (std::vector<unsigned>{2, 0, 1}));
 }
 
+TEST(InsertionSchedule, BrokenModelStopsGap) {
+  std::vector<SUnit> SUs = makeSUnits(3);
+  addEdge(SUs, 0, 1, 1);
+  addEdge(SUs, 1, 2, 1);
+  FakeSlotModel Model;
+  Model.Forbidden = {1};
+  Model.Ceiling = 2;
+  InsertionSchedule S(SUs, Model);
+  EXPECT_EQ(S.place(SUs[0]), 0);
+  EXPECT_EQ(S.place(SUs[2]), 2);
+  EXPECT_DEATH_IF_SUPPORTED(S.place(SUs[1]),
+                            "SlotModel breaks its contract, no legal cycle "
+                            "for SU\\(1\\)");
+}
+
+TEST(InsertionSchedule, BrokenModelStopsScan) {
+  std::vector<SUnit> SUs = makeSUnits(1);
+  FakeSlotModel Model;
+  Model.Ceiling = -1;
+  InsertionSchedule S(SUs, Model);
+  EXPECT_DEATH_IF_SUPPORTED(S.place(SUs[0]), "no legal cycle for SU\\(0\\)");
+}
+
 TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
   constexpr unsigned N = 30;
   std::mt19937 Rng(1);
@@ -148,9 +175,6 @@ TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
         if (Rng() % 8 == 0)
           addEdge(SUs, Topo[A], Topo[B], Rng() % 5);
     FakeSlotModel Model;
-    for (int C = -64; C < 128; ++C)
-      if (Rng() % 4 == 0)
-        Model.Forbidden.insert(C);
     for (unsigned I = 0; I < N; ++I)
       if (Rng() % 5 == 0)
         Model.Free.insert(I);
@@ -168,7 +192,6 @@ TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
       Cycle[I] = S.getCycle(SUs[I]).value();
     DenseSet<int> Used;
     for (unsigned I = 0; I < N; ++I) {
-      EXPECT_FALSE(Model.Forbidden.contains(Cycle[I])) << "SU(" << I << ")";
       if (Model.Free.contains(I))
         continue;
       EXPECT_TRUE(Used.insert(Cycle[I]).second) << "SU(" << I << ")";

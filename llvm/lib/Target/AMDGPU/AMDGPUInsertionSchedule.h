@@ -31,7 +31,9 @@ namespace AMDGPU {
 
 class InsertionSchedule;
 
-/// Target rules for the cycles an SUnit may issue at.
+/// Target rules for the cycles an SUnit may issue at, under this contract:
+/// (a) Only SUnits within maxShadow() cycles, by offset, can make SU illegal.
+/// (b) Removing SUnits not after Cycle never makes SU illegal at Cycle.
 class SlotModel {
 public:
   virtual ~SlotModel() = default;
@@ -68,6 +70,7 @@ public:
 
 private:
   bool isLegal(const SUnit &SU, int Cycle) const;
+  int scan(const SUnit &SU, int Start, int Dir) const;
   int openGap(const SUnit &SU, int After);
   bool shift(const BitVector &Block, int Delta);
   bool blockFits(const BitVector &Block);
