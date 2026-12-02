@@ -1,10 +1,12 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=GFX950 %s
 # RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx942 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=GFX942 --implicit-check-not="plumb preRA scheduler selected" %s
+# RUN: llc -mtriple=amdgpu13.10-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=GFX13 --implicit-check-not="plumb preRA scheduler selected" %s
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=postmisched -amdgpu-sched-strategy=plumb -debug-only=machine-scheduler %s -o /dev/null 2>&1 | FileCheck -check-prefix=POST %s
 
 # GFX950: AMDGPU plumb preRA scheduler selected
 # GFX942: warning: {{.*}} 'amdgpu-sched-strategy'='plumb' is only supported for gfx1250/gfx950
+# GFX13: warning: {{.*}} 'amdgpu-sched-strategy'='plumb' is only supported for gfx1250/gfx950
 # POST: AMDGPU nop postRA scheduler selected
 
 ---

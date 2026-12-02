@@ -174,7 +174,7 @@ SUnit *AMDGPUPlumbSchedStrategy::pickNode(bool &IsTopNode) {
 }
 
 bool llvm::isPlumbSchedSupported(const GCNSubtarget &ST) {
-  return ST.hasGFX950Insts() || ST.hasGFX1250Insts();
+  return ST.hasGFX950Insts() || AMDGPU::isGFX1250(ST);
 }
 
 ScheduleDAGInstrs *
