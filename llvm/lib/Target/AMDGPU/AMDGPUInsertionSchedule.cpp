@@ -179,7 +179,7 @@ int InsertionSchedule::openGap(const SUnit &SU, int After) {
   return *C;
 }
 
-int InsertionSchedule::place(const SUnit &SU) {
+int InsertionSchedule::place(const SUnit &SU, unsigned Phase) {
   unsigned N = SU.NodeNum;
   assert(!Cycles[N] && "SUnit is already placed");
   int E = Est[N], L = Lst[N];
@@ -209,9 +209,13 @@ int InsertionSchedule::place(const SUnit &SU) {
       Slots[C] = &SU;
   }
   computeRanges();
-  LLVM_DEBUG(dbgs() << "place SU(" << N << ") est=" << printBound(E)
-                    << " lst=" << printBound(L) << " scan=" << Scan << " -> "
-                    << C << '\n');
+  LLVM_DEBUG({
+    dbgs() << "place SU(" << N << ") est=" << printBound(E)
+           << " lst=" << printBound(L) << " scan=" << Scan << " -> " << C;
+    if (Phase)
+      dbgs() << " phase=" << Phase;
+    dbgs() << '\n';
+  });
   return C;
 }
 

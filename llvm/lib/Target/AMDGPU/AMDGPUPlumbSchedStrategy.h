@@ -20,6 +20,7 @@
 namespace llvm {
 
 class GCNSubtarget;
+class SIInstrInfo;
 
 class AMDGPUPlumbSchedStrategy final : public GCNSchedStrategy {
 public:
@@ -34,6 +35,12 @@ private:
   std::vector<SUnit *> Order;
   unsigned NextIdx = 0;
 };
+
+/// Splits SUnits into four placement phases: matrix ops, their direct data
+/// neighbours, VMEM loads and LDS DMA ops plus their strong predecessors, and
+/// the rest. Each SUnit is in exactly one phase, in ascending NodeNum.
+SmallVector<SmallVector<SUnit *>, 4>
+buildPlacementPlan(MutableArrayRef<SUnit> SUnits, const SIInstrInfo &TII);
 
 ScheduleDAGInstrs *createGCNPlumbMachineScheduler(MachineSchedContext *C);
 

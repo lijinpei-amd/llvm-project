@@ -31,6 +31,61 @@ static cl::opt<bool> VerifySchedule(
     "amdgpu-plumb-sched-verify", cl::Hidden, cl::init(false),
     cl::desc("Replay each plumb cycle table through GCNHazardRecognizer"));
 
+static cl::opt<bool> ProgramOrder(
+    "amdgpu-plumb-sched-program-order", cl::Hidden, cl::init(false),
+    cl::desc("Place SUnits in NodeNum order instead of the placement plan"));
+
+SmallVector<SmallVector<SUnit *>, 4>
+llvm::buildPlacementPlan(MutableArrayRef<SUnit> SUnits,
+                         const SIInstrInfo &TII) {
+  SmallVector<unsigned> Phase(SUnits.size(), 0);
+  for (const SUnit &SU : SUnits)
+    if (classifyFlavor(*SU.getInstr(), TII) == InstructionFlavor::WMMA)
+      Phase[SU.NodeNum] = 1;
+
+  SmallVector<unsigned> Near;
+  for (const SUnit &SU : SUnits) {
+    if (Phase[SU.NodeNum] != 1)
+      continue;
+    for (const SDep &D : SU.Preds)
+      if (D.getKind() == SDep::Data && !D.getSUnit()->isBoundaryNode())
+        Near.push_back(D.getSUnit()->NodeNum);
+    for (const SDep &D : SU.Succs)
+      if (D.getKind() == SDep::Data && !D.getSUnit()->isBoundaryNode())
+        Near.push_back(D.getSUnit()->NodeNum);
+  }
+  for (unsigned N : Near)
+    if (!Phase[N])
+      Phase[N] = 2;
+
+  SmallVector<const SUnit *> Worklist;
+  BitVector Seen(SUnits.size());
+  for (const SUnit &SU : SUnits) {
+    InstructionFlavor F = classifyFlavor(*SU.getInstr(), TII);
+    if ((F == InstructionFlavor::VMEM && SU.getInstr()->mayLoad()) ||
+        F == InstructionFlavor::DMA) {
+      Seen.set(SU.NodeNum);
+      Worklist.push_back(&SU);
+    }
+  }
+  while (!Worklist.empty()) {
+    const SUnit *SU = Worklist.pop_back_val();
+    if (!Phase[SU->NodeNum])
+      Phase[SU->NodeNum] = 3;
+    for (const SDep &D : SU->Preds)
+      if (!D.isWeak() && !D.getSUnit()->isBoundaryNode() &&
+          !Seen.test(D.getSUnit()->NodeNum)) {
+        Seen.set(D.getSUnit()->NodeNum);
+        Worklist.push_back(D.getSUnit());
+      }
+  }
+
+  SmallVector<SmallVector<SUnit *>, 4> Plan(4);
+  for (SUnit &SU : SUnits)
+    Plan[(Phase[SU.NodeNum] ? Phase[SU.NodeNum] : 4) - 1].push_back(&SU);
+  return Plan;
+}
+
 AMDGPUPlumbSchedStrategy::AMDGPUPlumbSchedStrategy(const MachineSchedContext *C)
     : GCNSchedStrategy(C) {
   SchedStages.push_back(GCNSchedStageID::OccInitialSchedule);
@@ -80,8 +135,16 @@ void AMDGPUPlumbSchedStrategy::computeOrder() {
 
   CoExecSlotModel Model(MF->getSubtarget<GCNSubtarget>(), MF->getRegInfo());
   InsertionSchedule S(DAG->SUnits, Model);
-  for (const SUnit &SU : DAG->SUnits)
-    S.place(SU);
+  if (ProgramOrder) {
+    for (const SUnit &SU : DAG->SUnits)
+      S.place(SU);
+  } else {
+    auto Plan = buildPlacementPlan(
+        DAG->SUnits, *MF->getSubtarget<GCNSubtarget>().getInstrInfo());
+    for (auto [I, Phase] : enumerate(Plan))
+      for (const SUnit *SU : Phase)
+        S.place(*SU, I + 1);
+  }
   std::vector<unsigned> Nums = S.getOrder();
   for (unsigned N : Nums)
     Order.push_back(&DAG->SUnits[N]);
