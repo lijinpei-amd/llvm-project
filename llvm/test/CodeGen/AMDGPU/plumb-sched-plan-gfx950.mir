@@ -72,3 +72,35 @@ body: |
     %4:vgpr_32 = nofpexcept V_MUL_F32_e32 undef %24:vgpr_32, undef %25:vgpr_32, implicit $mode, implicit $exec
     S_ENDPGM 0, implicit %2, implicit %3, implicit %4
 ...
+
+# The LDS DMA load and the ops that compute its address and M0 are phase 3.
+# DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_plan_dma
+# DBG:      place SU(1) {{.*}} phase=3
+# DBG-NEXT: place SU(2) {{.*}} phase=3
+# DBG-NEXT: place SU(3) {{.*}} phase=3
+# DBG-NEXT: place SU(4) {{.*}} phase=3
+# DBG-NEXT: place SU(5) {{.*}} phase=3
+# DBG-NEXT: place SU(0) {{.*}} phase=4
+# DBG-NOT: place
+
+---
+name: plumb_plan_dma
+tracksRegLiveness: true
+body: |
+  bb.0:
+    ; CHECK-LABEL: name: plumb_plan_dma
+    ; CHECK: [[V_ADD_U32_e32_:%[0-9]+]]:vgpr_32 = V_ADD_U32_e32 undef %4:vgpr_32, undef %5:vgpr_32, implicit $exec
+    ; CHECK-NEXT: [[REG_SEQUENCE:%[0-9]+]]:vreg_64_align2 = REG_SEQUENCE [[V_ADD_U32_e32_]], %subreg.sub0, [[V_ADD_U32_e32_]], %subreg.sub1
+    ; CHECK-NEXT: [[S_ADD_U32_:%[0-9]+]]:sreg_32 = S_ADD_U32 undef %8:sreg_32, undef %9:sreg_32, implicit-def dead $scc
+    ; CHECK-NEXT: $m0 = COPY [[S_ADD_U32_]]
+    ; CHECK-NEXT: GLOBAL_LOAD_LDS_DWORD [[REG_SEQUENCE]], 0, 0, 0, implicit $m0, implicit $exec :: (load (s32), addrspace 1), (store (s32), addrspace 3)
+    ; CHECK-NEXT: [[V_MUL_F32_e32_:%[0-9]+]]:vgpr_32 = nofpexcept V_MUL_F32_e32 undef %1:vgpr_32, undef %2:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit [[V_MUL_F32_e32_]]
+    %0:vgpr_32 = nofpexcept V_MUL_F32_e32 undef %20:vgpr_32, undef %21:vgpr_32, implicit $mode, implicit $exec
+    %1:vgpr_32 = V_ADD_U32_e32 undef %22:vgpr_32, undef %23:vgpr_32, implicit $exec
+    %2:vreg_64_align2 = REG_SEQUENCE %1, %subreg.sub0, %1, %subreg.sub1
+    %3:sreg_32 = S_ADD_U32 undef %24:sreg_32, undef %25:sreg_32, implicit-def dead $scc
+    $m0 = COPY %3
+    GLOBAL_LOAD_LDS_DWORD %2, 0, 0, 0, implicit $m0, implicit $exec :: (load (s32), addrspace 1), (store (s32), addrspace 3)
+    S_ENDPGM 0, implicit %0
+...
