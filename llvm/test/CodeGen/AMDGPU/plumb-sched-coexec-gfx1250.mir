@@ -3,11 +3,7 @@
 # RUN: llc -mtriple=amdgpu12.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -verify-misched %s -o - | FileCheck %s
 # RUN: llc -mtriple=amdgpu12.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
 
-# V_WMMA_F32_16X16X32_F16 has the pattern 0EIIEEIIV: VALU and TRANS only on the
-# I stages 2, 3, 6 and 7. V_ADD_CO_U32_e64 has a repeat rate of 2 (its flavor
-# still prints as VALU(1c)), so nothing on the VALU pipe issues in the cycle
-# after it. A TRANS op forbids a TRANS op in the next cycle. The vreg COPY takes
-# no slot.
+# VALUs fill I stages; V_ADD_CO_U32 blocks the next VALU, TRANS the next TRANS.
 
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_coexec_gfx1250
 # DBG:      0: SU(0) WMMA

@@ -3,10 +3,7 @@
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -verify-misched %s -o - | FileCheck %s
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
 
-# The MFMAs are placed first, then their data neighbours (the DS reads scan
-# down from MFMA A, the V_ADD scans up from MFMA B), then the VMEM load with
-# its predecessors, then the rest. MFMA B is live out to S_ENDPGM, an edge to
-# the region exit.
+# Phases: MFMAs, their DS/V_ADD neighbours, the VMEM load and its inputs, rest.
 
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_plan_gfx950
 # DBG:      place SU(3) est=-inf lst=+inf scan=asap -> {{.*}} phase=1

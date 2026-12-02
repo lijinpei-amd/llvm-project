@@ -51,8 +51,7 @@ class InsertionSchedule {
 public:
   InsertionSchedule(ArrayRef<SUnit> SUnits, const SlotModel &Model);
 
-  /// Places SU at a legal cycle within its range and returns the cycle. A
-  /// nonzero Phase is only printed in the debug trace.
+  /// Places SU at a legal cycle in its range and returns it; Phase is traced.
   int place(const SUnit &SU, unsigned Phase = 0);
   std::optional<int> getCycle(const SUnit &SU) const {
     return Cycles[SU.NodeNum];

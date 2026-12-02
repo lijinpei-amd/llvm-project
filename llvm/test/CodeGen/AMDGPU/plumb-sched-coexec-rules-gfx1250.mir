@@ -3,9 +3,7 @@
 # RUN: llc -mtriple=amdgpu12.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -verify-misched %s -o - | FileCheck %s
 # RUN: llc -mtriple=amdgpu12.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
 
-# Rule 3: an op's own window must keep the ops placed after it legal. The WMMA
-# (0EIIEEIIV) fits at cycle 1, but then the VALU at 5 is on E stage 4, so the
-# WMMA goes to 2, which puts the VALU on I stage 3.
+# Rule 3: at 1 the WMMA would put the VALU at 5 on an E stage, so it goes to 2.
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_rule3_own_shadow
 # DBG:      0: SU(0) VALU(1c)
 # DBG-NEXT: 2: SU(2) WMMA
@@ -27,9 +25,7 @@ body: |
     S_ENDPGM 0, implicit %1, implicit %2
 ...
 
-# Rule 2d: a VALU under both a WMMA window and a TRANS shadow waits until the
-# stage after the TRANS shadow allows VALU. Cycle 3 is an I stage, but stage 4
-# is E, so the VALU goes to the next I stage, 6.
+# Rule 2d: at 3 the VALU would wait out TRANS into E stage 4, so it goes to 6.
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_rule2d_multi_shadow
 # DBG:      0: SU(0) WMMA
 # DBG-NEXT: 2: SU(1) TRANS
@@ -51,11 +47,7 @@ body: |
     S_ENDPGM 0, implicit %0, implicit %1, implicit %2
 ...
 
-# Rule 3, cutting a window short: the scaled WMMAs have the pattern 0EEIEEISVV.
-# The second scaled WMMA reads the VALU and lands on V stage 8 of the first.
-# The F16 WMMA fits S stage 7 of the first window, but its window would replace
-# that window and put the WMMA at 8 on E stage 1. It goes to S stage 7 of the
-# second window instead, cycle 15.
+# Rule 3: at 7 the F16 WMMA would put SU(2) at 8 on E stage 1, so it goes to 15.
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_rule3_window_cut
 # DBG:      0: SU(0) WMMA
 # DBG-NEXT: 3: SU(1) VALU(1c)

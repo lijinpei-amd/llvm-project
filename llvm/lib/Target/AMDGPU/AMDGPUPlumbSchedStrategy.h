@@ -36,9 +36,7 @@ private:
   unsigned NextIdx = 0;
 };
 
-/// Splits SUnits into four placement phases: matrix ops, their direct data
-/// neighbours, VMEM loads and LDS DMA ops plus their strong predecessors, and
-/// the rest. Each SUnit is in exactly one phase, in ascending NodeNum.
+/// Splits SUnits into phases: matrix ops, their neighbours, loads, the rest.
 SmallVector<SmallVector<SUnit *>, 4>
 buildPlacementPlan(MutableArrayRef<SUnit> SUnits, const SIInstrInfo &TII);
 

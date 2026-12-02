@@ -4,8 +4,7 @@
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -debug-only=gcn-hazard-recognizer %s -o /dev/null 2>&1 | FileCheck -check-prefix=HR %s
 
-# V_MFMA_F32_16X16X32_BF16 allows SALU from stage 1, VALU, TRANS and DS from
-# stage 2 and packed F32 from stage 7. $m0 = COPY takes a SALU slot.
+# The MFMA allows SALU from stage 1, VALU/TRANS/DS from 2, packed F32 from 7.
 
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_coexec_gfx950
 # DBG:      0: SU(0) WMMA

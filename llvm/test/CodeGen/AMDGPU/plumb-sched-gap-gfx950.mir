@@ -3,12 +3,7 @@
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -verify-misched -verify-machineinstrs %s -o - | FileCheck %s
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
 
-# The packed multiply SU(1) is only allowed in the shadow of an MFMA from stage
-# 7. Its window [4,7] is set by the first MFMA and by the third MFMA (through
-# the REG_SEQUENCE), and the shadow of the second MFMA at 4 covers all of it.
-# The engine opens a gap after 4, which moves the third MFMA and the
-# REG_SEQUENCE later until the multiply fits, then moves them back as far as the
-# rules allow.
+# The MFMA at 4 shadows all of SU(1)'s range [4,7], so a gap opens after 4.
 
 # DBG-LABEL: AMDGPU plumb preRA scheduler selected for plumb_gap
 # DBG:      place SU(4) est=5 lst=+inf scan=up -> 8 phase=1

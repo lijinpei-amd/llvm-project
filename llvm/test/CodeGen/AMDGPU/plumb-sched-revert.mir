@@ -3,8 +3,7 @@
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -verify-misched -verify-machineinstrs %s -o - | FileCheck %s
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -debug-only=machine-scheduler %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
 
-# The plan hoists all the loads, which needs more than the 64 VGPRs that 8 waves
-# allow, so the schedule is reverted and the output is the input order.
+# Hoisting every load needs over 64 VGPRs (8 waves), so the order is reverted.
 
 # DBG: Occupancy before scheduling: 8, after 6.
 # DBG-NEXT: Reverting scheduling for region 0
