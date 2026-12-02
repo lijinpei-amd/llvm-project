@@ -2,6 +2,7 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -verify-misched %s -o - | FileCheck %s
 # RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -debug-only=amdgpu-plumb-sched %s -o /dev/null 2>&1 | FileCheck -check-prefix=DBG %s
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -amdgpu-plumb-sched-verify -amdgpu-plumb-sched-program-order -debug-only=gcn-hazard-recognizer %s -o /dev/null 2>&1 | FileCheck -check-prefix=HR %s
 
 # V_MFMA_F32_16X16X32_BF16 allows SALU from stage 1, VALU, TRANS and DS from
 # stage 2 and packed F32 from stage 7. $m0 = COPY takes a SALU slot.
@@ -15,6 +16,12 @@
 # DBG-NEXT: 5: SU(6) SALU
 # DBG-NEXT: 6: SU(7) SALU
 # DBG-NEXT: 7: SU(3) VALU(PK_F32)
+
+# The verify replay runs the recognizer with its gfx950 window model armed.
+# HR-LABEL: PreRA hazard recognizer: plumb_coexec_gfx950
+# HR-NEXT:  WMMA window started:
+# HR:       Stage 2(I) Emit [VALU]: {{.*}} V_ADD_F32_e32
+# HR:       Stage 7(I) Emit [PK_F32]: {{.*}} V_PK_MUL_F32
 
 ---
 name: plumb_coexec_gfx950
