@@ -88,6 +88,7 @@ add_llvm_target(AMDGPUCodeGen
   AMDGPUMCInstLower.cpp
   AMDGPUMemoryUtils.cpp
   AMDGPUCoExecSchedStrategy.cpp
+  AMDGPUCoExecSlotModel.cpp
   AMDGPUPlumbSchedStrategy.cpp
   AMDGPUIGroupLP.cpp
   AMDGPUInsertionSchedule.cpp
