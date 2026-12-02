@@ -30,6 +30,7 @@
 #include "AMDGPUMacroFusion.h"
 #include "AMDGPUNextUseAnalysis.h"
 #include "AMDGPUPerfHintAnalysis.h"
+#include "AMDGPUPlumbSchedStrategy.h"
 #include "AMDGPUPreloadKernArgProlog.h"
 #include "AMDGPUPrepareAGPRAlloc.h"
 #include "AMDGPURemoveIncompatibleFunctions.h"
@@ -639,7 +640,8 @@ static bool useNoopPostScheduler(const Function &F) {
       F.getFnAttribute("amdgpu-post-sched-strategy");
   if (PostSchedStrategyAttr.isValid())
     return PostSchedStrategyAttr.getValueAsString() == "nop";
-  return AMDGPU::getSchedStrategy(F) == "coexec";
+  StringRef Strategy = AMDGPU::getSchedStrategy(F);
+  return Strategy == "coexec" || Strategy == "plumb";
 }
 
 static cl::opt<bool> EnableRewritePartialRegUses(
@@ -1442,6 +1444,15 @@ GCNTargetMachine::createMachineScheduler(MachineSchedContext *C) const {
   if (SchedStrategy == "coexec") {
     diagnoseUnsupportedCoExecSchedulerSelection(C->MF->getFunction(), ST);
     return createGCNCoExecMachineScheduler(C);
+  }
+
+  if (SchedStrategy == "plumb") {
+    if (isPlumbSchedSupported(ST))
+      return createGCNPlumbMachineScheduler(C);
+    C->MF->getFunction().getContext().diagnose(DiagnosticInfoUnsupported(
+        C->MF->getFunction(),
+        "'amdgpu-sched-strategy'='plumb' is only supported for gfx1250/gfx950",
+        DiagnosticLocation(), DS_Warning));
   }
 
   return createGCNMaxOccupancyMachineScheduler(C);

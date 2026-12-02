@@ -220,9 +220,11 @@ bool GCNHazardRecognizer::hasCoExecWindowModel() const {
       AMDGPU::isGFX1250(ST))
     return true;
 
-  if (ST.hasGFX940Insts() &&
-      AMDGPU::getSchedStrategy(MF.getFunction()) == "coexec")
-    return true;
+  if (ST.hasGFX940Insts()) {
+    StringRef Strategy = AMDGPU::getSchedStrategy(MF.getFunction());
+    if (Strategy == "coexec" || (Strategy == "plumb" && ST.hasGFX950Insts()))
+      return true;
+  }
 
   return false;
 }
