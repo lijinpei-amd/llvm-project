@@ -90,6 +90,7 @@ add_llvm_target(AMDGPUCodeGen
   AMDGPUCoExecSchedStrategy.cpp
   AMDGPUPlumbSchedStrategy.cpp
   AMDGPUIGroupLP.cpp
+  AMDGPUInsertionSchedule.cpp
   AMDGPULowerVGPREncoding.cpp
   AMDGPUMCResourceInfo.cpp
   AMDGPUMarkLastScratchLoad.cpp
