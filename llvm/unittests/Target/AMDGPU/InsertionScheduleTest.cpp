@@ -14,6 +14,7 @@
 #include "llvm/Support/raw_ostream.h"
 #include "gtest/gtest.h"
 #include <climits>
+#include <cstdlib>
 #include <random>
 
 using namespace llvm;
@@ -26,6 +27,8 @@ public:
   // Absolute cycles break the SlotModel contract; tests keep them few.
   DenseSet<int> Forbidden;
   DenseSet<unsigned> Free;
+  // Slot-taking SUnits that keep more than MaxShadow cycles from each other.
+  DenseSet<unsigned> Heavy;
   unsigned MaxShadow = 2;
   // Cycles above Ceiling are illegal, which breaks the SlotModel contract.
   int Ceiling = INT_MAX;
@@ -33,9 +36,18 @@ public:
   bool takesSlot(const SUnit &SU) const override {
     return !Free.contains(SU.NodeNum);
   }
-  bool canPlace(const SUnit &, int Cycle,
-                const InsertionSchedule &) const override {
-    return !Forbidden.contains(Cycle) && Cycle <= Ceiling;
+  bool canPlace(const SUnit &SU, int Cycle,
+                const InsertionSchedule &S) const override {
+    if (Forbidden.contains(Cycle) || Cycle > Ceiling)
+      return false;
+    if (!Heavy.contains(SU.NodeNum))
+      return true;
+    for (int C = Cycle - int(MaxShadow); C <= Cycle + int(MaxShadow); ++C) {
+      const SUnit *Op = S.getSlot(C);
+      if (Op && Op != &SU && Heavy.contains(Op->NodeNum))
+        return false;
+    }
+    return true;
   }
   unsigned maxShadow() const override { return MaxShadow; }
 };
@@ -160,7 +172,19 @@ TEST(InsertionSchedule, BrokenModelStopsScan) {
   EXPECT_DEATH_IF_SUPPORTED(S.place(SUs[0]), "no legal cycle for SU\\(0\\)");
 }
 
-TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
+TEST(InsertionSchedule, HeavyNodesKeepApart) {
+  std::vector<SUnit> SUs = makeSUnits(3);
+  addEdge(SUs, 0, 1, 1);
+  FakeSlotModel Model;
+  Model.Heavy = {0, 1, 2};
+  InsertionSchedule S(SUs, Model);
+  EXPECT_EQ(S.place(SUs[0]), 0);
+  EXPECT_EQ(S.place(SUs[1]), 3);
+  EXPECT_EQ(S.place(SUs[2]), 6);
+}
+
+// Without Heavy SUnits the model ignores S; with them it reads S.
+void checkRandomPlacement(bool UseHeavy) {
   constexpr unsigned N = 30;
   std::mt19937 Rng(1);
   for (unsigned Iter = 0; Iter < 200; ++Iter) {
@@ -175,9 +199,12 @@ TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
         if (Rng() % 8 == 0)
           addEdge(SUs, Topo[A], Topo[B], Rng() % 5);
     FakeSlotModel Model;
-    for (unsigned I = 0; I < N; ++I)
+    for (unsigned I = 0; I < N; ++I) {
       if (Rng() % 5 == 0)
         Model.Free.insert(I);
+      else if (UseHeavy && Rng() % 3 == 0)
+        Model.Heavy.insert(I);
+    }
     SmallVector<unsigned> PlaceOrder = to_vector(seq(0u, N));
     llvm::shuffle(PlaceOrder.begin(), PlaceOrder.end(), Rng);
 
@@ -197,6 +224,11 @@ TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
       EXPECT_TRUE(Used.insert(Cycle[I]).second) << "SU(" << I << ")";
       EXPECT_EQ(S.getSlot(Cycle[I]), &SUs[I]);
     }
+    for (unsigned A : Model.Heavy)
+      for (unsigned B : Model.Heavy)
+        if (A < B)
+          EXPECT_GT(std::abs(Cycle[A] - Cycle[B]), int(Model.MaxShadow))
+              << "SU(" << A << ") and SU(" << B << ")";
 
     std::vector<unsigned> Order = S.getOrder();
     ASSERT_EQ(Order.size(), N);
@@ -213,6 +245,14 @@ TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
       }
     }
   }
+}
+
+TEST(InsertionSchedule, RandomPlacementKeepsInvariants) {
+  checkRandomPlacement(/*UseHeavy=*/false);
+}
+
+TEST(InsertionSchedule, RandomPlacementKeepsNeighbourRule) {
+  checkRandomPlacement(/*UseHeavy=*/true);
 }
 
 } // namespace
