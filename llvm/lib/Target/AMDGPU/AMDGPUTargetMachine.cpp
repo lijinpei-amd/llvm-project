@@ -21,6 +21,7 @@
 #include "AMDGPUBarrierLatency.h"
 #include "AMDGPUCoExecSchedStrategy.h"
 #include "AMDGPUCtorDtorLowering.h"
+#include "AMDGPUDSReadAGPR.h"
 #include "AMDGPUExportClustering.h"
 #include "AMDGPUExportKernelRuntimeHandles.h"
 #include "AMDGPUHazardLatency.h"
@@ -607,6 +608,11 @@ static cl::opt<std::string>
                         cl::desc("Select custom AMDGPU scheduling strategy."),
                         cl::Hidden, cl::init(""));
 
+static cl::opt<bool> EnableDSReadAGPR(
+    "amdgpu-ds-read-agpr", cl::Hidden,
+    cl::desc("Constrain DS-read results used only by MFMA A/B to AGPRs"),
+    cl::init(false));
+
 // Scheduler selection is consulted both when creating the scheduler and from
 // overrideSchedPolicy(), so keep the attribute and global command line handling
 // in one helper.
@@ -689,6 +695,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeAMDGPUTarget() {
   initializeAMDGPUAsmPrinterPass(*PR);
   initializeAMDGPUDAGToDAGISelLegacyPass(*PR);
   initializeAMDGPUPrepareAGPRAllocLegacyPass(*PR);
+  initializeAMDGPUDSReadAGPRLegacyPass(*PR);
   initializeGCNDPPCombineLegacyPass(*PR);
   initializeSILowerI1CopiesLegacyPass(*PR);
   initializeAMDGPUGlobalISelDivergenceLoweringLegacyPass(*PR);
@@ -1844,6 +1851,8 @@ void GCNPassConfig::addFastRegAlloc() {
 void GCNPassConfig::addPreRegAlloc() {
   if (getOptLevel() != CodeGenOptLevel::None)
     addPass(&AMDGPUPrepareAGPRAllocLegacyID);
+  if (EnableDSReadAGPR && UseSSAMachineScheduler)
+    addPass(&AMDGPUDSReadAGPRLegacyID);
 }
 
 void GCNPassConfig::addOptimizedRegAlloc() {
@@ -1860,6 +1869,9 @@ void GCNPassConfig::addOptimizedRegAlloc() {
 
   if (EnableRewritePartialRegUses)
     insertPass(&RenameIndependentSubregsID, &GCNRewritePartialRegUsesID);
+
+  if (EnableDSReadAGPR && !UseSSAMachineScheduler)
+    insertPass(&RenameIndependentSubregsID, &AMDGPUDSReadAGPRLegacyID);
 
   // Insertion point for passes depends on whether MachineScheduler is enabled.
   AnalysisID EndOfPreRA = UseSSAMachineScheduler ? &RenameIndependentSubregsID
@@ -2676,6 +2688,9 @@ Error AMDGPUCodeGenPassBuilder::addOptimizedRegAlloc(PassManagerWrapper &PMW) {
   if (EnableRewritePartialRegUses)
     insertPass<RenameIndependentSubregsPass>(GCNRewritePartialRegUsesPass());
 
+  if (EnableDSReadAGPR && !Opt.EnableSSAMachineScheduler)
+    insertPass<RenameIndependentSubregsPass>(AMDGPUDSReadAGPRPass());
+
   // Following passes run at the end of the pre-RA pipeline, so the pass they
   // are anchored on depends on which scheduler is enabled.
   auto insertAtEndOfPreRA = [this](auto &&Pass) {
@@ -2706,6 +2721,8 @@ Error AMDGPUCodeGenPassBuilder::addOptimizedRegAlloc(PassManagerWrapper &PMW) {
 void AMDGPUCodeGenPassBuilder::addPreRegAlloc(PassManagerWrapper &PMW) {
   if (getOptLevel() != CodeGenOptLevel::None)
     addMachineFunctionPass(AMDGPUPrepareAGPRAllocPass(), PMW);
+  if (EnableDSReadAGPR && Opt.EnableSSAMachineScheduler)
+    addMachineFunctionPass(AMDGPUDSReadAGPRPass(), PMW);
 }
 
 Expected<bool> AMDGPUCodeGenPassBuilder::addRegAssignAndRewriteOptimized(
