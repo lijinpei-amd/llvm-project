@@ -610,7 +610,7 @@ static cl::opt<std::string>
                         cl::Hidden, cl::init(""));
 
 static cl::opt<bool> EnableDSReadAGPR(
-    "amdgpu-ds-read-agpr", cl::Hidden,
+    "amdgpu-enable-ds-read-agpr", cl::Hidden,
     cl::desc("Constrain DS-read results used only by MFMA A/B to AGPRs"),
     cl::init(false));
 
