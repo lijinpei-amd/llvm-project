@@ -1,0 +1,29 @@
+# RUN: split-file %s %t
+# RUN: not llc -mtriple=amdgpu9.50-amd-amdhsa -mcpu=gfx950 -run-pass=amdgpu-register-policy -amdgpu-register-policy=%t/count.yaml %S/register-policy.mir -o /dev/null 2>&1 | FileCheck %s --check-prefix=COUNT
+# RUN: not llc -mtriple=amdgpu9.50-amd-amdhsa -mcpu=gfx950 -run-pass=amdgpu-register-policy -amdgpu-register-policy=%t/stale.yaml %S/register-policy.mir -o /dev/null 2>&1 | FileCheck %s --check-prefix=STALE
+# RUN: not llc -mtriple=amdgpu9.50-amd-amdhsa -mcpu=gfx950 -run-pass=amdgpu-register-policy -amdgpu-register-policy=%t/overlap.yaml %S/register-policy.mir -o /dev/null 2>&1 | FileCheck %s --check-prefix=OVERLAP
+# RUN: not llc -mtriple=amdgpu9.50-amd-amdhsa -mcpu=gfx950 -run-pass=amdgpu-register-policy -amdgpu-register-policy=%t/bank.yaml %S/register-policy.mir -o /dev/null 2>&1 | FileCheck %s --check-prefix=BANK
+# RUN: not llc -mtriple=amdgpu9.50-amd-amdhsa -mcpu=gfx950 -run-pass=amdgpu-register-policy -amdgpu-register-policy=%S/Inputs/register-policy.yaml -amdgpu-register-policy-sha256=bad %S/register-policy.mir -o /dev/null 2>&1 | FileCheck %s --check-prefix=HASH
+# COUNT: AMDGPU register policy: count must be positive
+# STALE: AMDGPU register policy: test: line 999 matched 0 instructions, expected at least 1
+# OVERLAP: AMDGPU register policy: overlapping rules at line 10
+# BANK: AMDGPU register policy: unknown bank invalid
+# HASH: AMDGPU register policy: SHA256 mismatch
+
+#--- count.yaml
+version: 1
+rules:
+  - {function: test, file: kernel.py, line: 10, kind: mfma, a: vgpr, count: 0}
+#--- stale.yaml
+version: 1
+rules:
+  - {function: test, file: kernel.py, line: 999, kind: mfma, a: vgpr}
+#--- overlap.yaml
+version: 1
+rules:
+  - {function: test, file: kernel.py, line: 10, kind: mfma, a: vgpr}
+  - {function: test, file: kernel.py, line: 10, kind: mfma, b: agpr}
+#--- bank.yaml
+version: 1
+rules:
+  - {function: test, file: kernel.py, line: 10, kind: mfma, a: invalid}

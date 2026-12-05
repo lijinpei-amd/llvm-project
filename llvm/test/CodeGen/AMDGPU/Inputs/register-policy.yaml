@@ -1,0 +1,7 @@
+version: 1
+rules:
+  - {function: test, file: kernel.py, line: 10, kind: mfma, a: agpr, b: vgpr, cd: vgpr, tie_cd: true, count: 2}
+  - {function: test, file: kernel.py, line: 20, kind: ds-read, dst: agpr, count: 1}
+  - {function: test, file: kernel.py, line: 30, kind: mfma, a: vgpr, b: agpr, cd: agpr, tie_cd: true, count: 1}
+  - {function: test, file: kernel.py, line: 40, kind: mfma, cd: vgpr, tie_cd: false, count: 1}
+  - {function: test, file: kernel.py, line: 60, kind: ds-read, dst: vgpr, count: 1}

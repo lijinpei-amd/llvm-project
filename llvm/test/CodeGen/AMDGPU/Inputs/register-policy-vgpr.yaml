@@ -1,0 +1,3 @@
+version: 1
+rules:
+ - {function: test, file: kernel.py, line: 10, kind: mfma, cd: vgpr, count: 1}
