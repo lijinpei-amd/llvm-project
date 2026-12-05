@@ -220,6 +220,9 @@ private:
   const AMDGPUTargetMachine &TM;
 };
 
+void initializeAMDGPURegisterPolicyLegacyPass(PassRegistry &);
+extern char &AMDGPURegisterPolicyLegacyID;
+
 void initializeAMDGPUPrepareAGPRAllocLegacyPass(PassRegistry &);
 extern char &AMDGPUPrepareAGPRAllocLegacyID;
 

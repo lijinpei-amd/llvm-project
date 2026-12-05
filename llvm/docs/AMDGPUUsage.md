@@ -3695,6 +3695,55 @@ wave launch and wave termination:
 - The shader can leave the dependency counters in any state before terminating
   the wave (e.g. with `s_endpgm`).
 
+### Source-Location Register Policies
+
+The experimental `-amdgpu-register-policy=<file>` option selects register banks
+and MFMA accumulator ties using a YAML file. The policy runs before
+two-address lowering and register coalescing. It requires debug locations on
+the selected machine instructions.
+
+```yaml
+version: 1
+rules:
+  - function: kernel
+    file: kernel.py
+    line: 10
+    kind: mfma
+    a: agpr
+    b: vgpr
+    cd: vgpr
+    tie_cd: true
+    count: 2
+  - function: kernel
+    file: kernel.py
+    line: 20
+    kind: ds-read
+    dst: agpr
+    count: 1
+```
+
+`function` matches a function-name prefix. `file` matches a complete filename
+or path suffix, and `line` is exact. An optional `column` further restricts the
+location. Each rule must match at least one instruction in every selected
+machine function. Optional `count` specifies the exact positive match count.
+
+For `mfma`, `a`, `b`, and `cd` select the banks of ISA operands `src0`, `src1`,
+and `src2`/`vdst`. Banks are `vgpr` or `agpr`. `tie_cd` selects the native tied
+or untied form; an immediate C remains immediate. For `ds-read`, `dst` selects
+the destination bank. Unspecified operands retain their existing constraints.
+Only forms supported by the target GPU can be selected. Selected register
+operands must be virtual; destination subregister definitions are unsupported.
+
+The pass uses ordinary COPY instructions to preserve values used elsewhere,
+and prevents subsequent register-class inflation from widening the selected
+banks. Omitting the option or using an empty rules list leaves compilation
+unchanged. Invalid YAML, overlapping rules, unsupported forms, and missing or
+stale locations are diagnosed.
+
+The optional `-amdgpu-register-policy-sha256=<digest>` option verifies the
+policy's SHA256 before applying it. Callers that cache compiled code should
+include the policy contents or this digest in their cache key.
+
 ### AMDGPU MCExpr
 
 As part of the AMDGPU MC layer, AMDGPU provides the following target-specific

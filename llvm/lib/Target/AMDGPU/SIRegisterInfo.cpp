@@ -21,6 +21,7 @@
 #include "llvm/CodeGen/MachineDominators.h"
 #include "llvm/CodeGen/MachineFrameInfo.h"
 #include "llvm/CodeGen/RegisterScavenging.h"
+#include "llvm/IR/Function.h"
 #include "llvm/Support/Debug.h"
 #include "llvm/Support/raw_ostream.h"
 
@@ -458,6 +459,10 @@ bool SIRegisterInfo::isChainScratchRegister(Register VGPR) {
 const TargetRegisterClass *
 SIRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
                                           const MachineFunction &MF) const {
+  if (MF.getFunction().hasFnAttribute("amdgpu-preserve-vector-reg-banks") &&
+      !isSGPRClass(RC))
+    return RC;
+
   // FIXME: Should have a helper function like getEquivalentVGPRClass to get the
   // equivalent AV class. If used one, the verifier will crash after
   // RegBankSelect in the GISel flow. The aligned regclasses are not fully given
