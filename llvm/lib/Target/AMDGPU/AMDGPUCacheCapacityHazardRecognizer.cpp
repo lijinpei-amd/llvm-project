@@ -71,6 +71,16 @@ static cl::opt<unsigned>
               cl::desc("Minimum cycles before an instruction's L1 data cache "
                        "space can be freed."));
 
+static cl::opt<unsigned>
+    L1MinBytes("amdgpu-l1-min-bytes", cl::init(0),
+               cl::desc("Minimum per-thread effective bytes charged per L1 "
+                        "memory operation."));
+
+static cl::opt<unsigned>
+    L1LDSDMAMinBytes("amdgpu-l1-lds-dma-min-bytes", cl::init(12),
+                     cl::desc("Minimum per-thread effective bytes charged per "
+                              "LDS-DMA load."));
+
 std::unique_ptr<CacheCapacityHazardRecognizer>
 createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
   if (!L1Hazard)
@@ -78,7 +88,7 @@ createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
   return std::make_unique<CacheCapacityHazardRecognizer>(
       L1Bytes,
       BytesPerCycle{L1Speed.getValue().first, L1Speed.getValue().second},
-      L1Latency, getIsaVersion(ST.getCPU()));
+      L1Latency, getIsaVersion(ST.getCPU()), L1MinBytes, L1LDSDMAMinBytes);
 }
 
 /// Cap on the user-controlled L1 latency. The internal IssueHistory ring
@@ -87,19 +97,24 @@ createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
 static constexpr unsigned MaxLatencyClamp = 10000;
 
 namespace {
-unsigned getEffectiveCacheBytes(MachineInstr *MI) {
-  unsigned Res = 0;
-  for (auto *MMO : MI->memoperands()) {
-    auto AS = MMO->getAddrSpace();
-    if (AS == AMDGPUAS::FLAT_ADDRESS || AS == AMDGPUAS::GLOBAL_ADDRESS ||
-        AS == AMDGPUAS::BUFFER_RESOURCE) {
-      auto MMOSize = MMO->getSize();
-      if (MMOSize.hasValue() && MMOSize.isPrecise() && !MMOSize.isScalable())
-        Res += (unsigned)MMOSize.getValue().getFixedValue();
-    }
+unsigned getFallbackVMEMBytes(const MachineInstr &MI) {
+  if (!MI.mayLoad() && !MI.mayStore())
+    return 0;
+  unsigned Opc = MI.getOpcode();
+  if (SIInstrInfo::isMUBUF(MI) && !AMDGPU::getMUBUFIsBufferInv(Opc)) {
+    int Elts = AMDGPU::getMUBUFElements(Opc);
+    return Elts > 0 ? static_cast<unsigned>(Elts) * 4 : 4;
   }
-  return Res;
+  if (SIInstrInfo::isMTBUF(MI)) {
+    int Elts = AMDGPU::getMTBUFElements(Opc);
+    return Elts > 0 ? static_cast<unsigned>(Elts) * 4 : 4;
+  }
+  if ((SIInstrInfo::isFLAT(MI) && !SIInstrInfo::isFLATScratch(MI)) ||
+      SIInstrInfo::mayWriteLDSThroughDMA(MI))
+    return 4;
+  return 0;
 }
+
 std::optional<unsigned> getInstrVMCNT(MachineInstr *MI, AMDGPU::IsaVersion IV) {
   unsigned Opcode = SIInstrInfo::getNonSoftWaitcntOpcode(MI->getOpcode());
   if (Opcode == AMDGPU::S_WAITCNT) {
@@ -111,10 +126,33 @@ std::optional<unsigned> getInstrVMCNT(MachineInstr *MI, AMDGPU::IsaVersion IV) {
 }
 } // namespace
 
+unsigned CacheCapacityHazardRecognizer::getEffectiveCacheBytes(
+    const MachineInstr *MI) const {
+  unsigned Res = 0;
+  for (auto *MMO : MI->memoperands()) {
+    auto AS = MMO->getAddrSpace();
+    if (AS == AMDGPUAS::FLAT_ADDRESS || AS == AMDGPUAS::GLOBAL_ADDRESS ||
+        AS == AMDGPUAS::BUFFER_RESOURCE) {
+      auto MMOSize = MMO->getSize();
+      if (MMOSize.hasValue() && MMOSize.isPrecise() && !MMOSize.isScalable())
+        Res += (unsigned)MMOSize.getValue().getFixedValue();
+    }
+  }
+  if (Res == 0)
+    Res = getFallbackVMEMBytes(*MI);
+  if (Res > 0) {
+    if (SIInstrInfo::mayWriteLDSThroughDMA(*MI))
+      Res = std::max(Res, LdsDmaMinBytes);
+    Res = std::max(Res, MinBytes);
+  }
+  return Res;
+}
+
 CacheCapacityHazardRecognizer::CacheCapacityHazardRecognizer(
     unsigned CapacityBytes, BytesPerCycle DrainRate, unsigned LatencyIn,
-    AMDGPU::IsaVersion IsaVer)
-    : IsaVer(IsaVer), Latency(std::min(LatencyIn, MaxLatencyClamp)) {
+    AMDGPU::IsaVersion IsaVer, unsigned MinBytes, unsigned LdsDmaMinBytes)
+    : IsaVer(IsaVer), Latency(std::min(LatencyIn, MaxLatencyClamp)),
+      MinBytes(MinBytes), LdsDmaMinBytes(LdsDmaMinBytes) {
   if (LatencyIn > MaxLatencyClamp)
     LLVM_DEBUG(dbgs() << "L1Hazard: clamping latency from " << LatencyIn
                       << " to " << MaxLatencyClamp << "\n");

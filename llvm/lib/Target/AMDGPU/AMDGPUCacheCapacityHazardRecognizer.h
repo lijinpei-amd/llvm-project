@@ -41,6 +41,8 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
   unsigned ScaledDrainPerCycle;
   unsigned BytesScaleFactor;
   unsigned Latency;
+  unsigned MinBytes;
+  unsigned LdsDmaMinBytes;
   unsigned CurrentCycle = 0;
   struct IssueEntry {
     unsigned ScaledBytes;
@@ -85,11 +87,15 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
 
   void waitLessThanInstr(unsigned InstrCount);
 
+  unsigned getEffectiveCacheBytes(const MachineInstr *MI) const;
+
   HazardType getHazardType(MachineInstr *MI, int Stalls);
 
 public:
   CacheCapacityHazardRecognizer(unsigned CapacityBytes, BytesPerCycle DrainRate,
-                                unsigned Latency, AMDGPU::IsaVersion IsaVer);
+                                unsigned Latency, AMDGPU::IsaVersion IsaVer,
+                                unsigned MinBytes = 0,
+                                unsigned LdsDmaMinBytes = 12);
 
   void Reset() override;
 
