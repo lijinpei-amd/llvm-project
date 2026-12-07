@@ -13,8 +13,12 @@
 
 #include "AMDGPUCacheCapacityHazardRecognizer.h"
 #include "AMDGPUWaitcntUtils.h"
+#include "GCNSubtarget.h"
+#include "SIInstrInfo.h"
+#include "GCNSubtarget.h"
 #include "SIInstrInfo.h"
 #include "llvm/CodeGen/ScheduleDAG.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
 
 #include <algorithm>
@@ -25,6 +29,60 @@
 
 namespace llvm {
 namespace AMDGPU {
+
+static cl::opt<bool>
+    L1Hazard("amdgpu-l1-hazard", cl::init(false),
+             cl::desc("Enable hazard recognizer for L1 data cache."));
+
+static cl::opt<unsigned>
+    L1Bytes("amdgpu-l1-bytes", cl::init(32),
+            cl::desc("Per thread effective byte size of L1 data cache."));
+
+namespace {
+
+struct L1SpeedParser : public cl::parser<std::pair<unsigned, unsigned>> {
+  L1SpeedParser(cl::Option &O) : cl::parser<std::pair<unsigned, unsigned>>(O) {}
+
+  bool parse(cl::Option &O, StringRef ArgName, StringRef Arg,
+             std::pair<unsigned, unsigned> &Val) {
+    auto [NumStr, DenStr] = Arg.split('/');
+    unsigned Num;
+    if (NumStr.getAsInteger(0, Num))
+      return O.error("'" + Arg + "' invalid for L1 speed (expected N or N/D)");
+    if (DenStr.empty()) {
+      Val = {Num, 1};
+      return false;
+    }
+    unsigned Den;
+    if (DenStr.getAsInteger(0, Den) || Den == 0)
+      return O.error("'" + Arg +
+                     "' invalid for L1 speed (expected N or N/D with D > 0)");
+    Val = {Num, Den};
+    return false;
+  }
+};
+
+} // namespace
+
+static cl::opt<std::pair<unsigned, unsigned>, false, L1SpeedParser>
+    L1Speed("amdgpu-l1-speed", cl::init(std::pair<unsigned, unsigned>{1, 1}),
+            cl::desc("Per thread effective bytes per cycle of L1 data cache "
+                     "(integer N or fraction N/D)."));
+
+static cl::opt<unsigned>
+    L1Latency("amdgpu-l1-latency", cl::init(0),
+              cl::desc("Minimum cycles before an instruction's L1 data cache "
+                       "space can be freed."));
+
+std::unique_ptr<CacheCapacityHazardRecognizer>
+createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
+  if (!L1Hazard)
+    return nullptr;
+  return std::make_unique<CacheCapacityHazardRecognizer>(
+      L1Bytes,
+      BytesPerCycle{L1Speed.getValue().first, L1Speed.getValue().second},
+      L1Latency, getIsaVersion(ST.getCPU()));
+}
 
 /// Cap on the user-controlled L1 latency. The internal IssueHistory ring
 /// buffer is sized in cycles, so an unclamped cl::opt could request a
@@ -158,6 +216,48 @@ CacheCapacityHazardRecognizer::getHazardType(MachineInstr *MI, int Stalls) {
 ScheduleHazardRecognizer::HazardType
 CacheCapacityHazardRecognizer::getHazardType(SUnit *SU, int Stalls) {
   return getHazardType(SU->getInstr(), Stalls);
+}
+
+unsigned
+CacheCapacityHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
+  if (SIInstrInfo::isWaitcnt(MI->getOpcode())) {
+    auto VMCNT = getInstrVMCNT(MI, IsaVer);
+    if (!VMCNT || historySize() <= *VMCNT)
+      return 0;
+    unsigned SimHead = IssueHead, SimTail = IssueTail;
+    unsigned SimUsed = ScaledUsedBytes;
+    unsigned SimCycle = CurrentCycle;
+    unsigned Remain =
+        SimTail != SimHead ? IssueHistory[SimTail].ScaledBytes : 0;
+    unsigned Wait = 0;
+    while (SimTail != SimHead &&
+           circularDistance(SimHead, SimTail, IssueHistory.size()) > *VMCNT) {
+      drainOneCycle(ScaledDrainPerCycle, SimCycle, Latency, SimTail, SimHead,
+                    IssueHistory, SimUsed, Remain);
+      ++SimCycle;
+      ++Wait;
+    }
+    return Wait;
+  }
+  unsigned Bytes = getEffectiveCacheBytes(MI);
+  if (Bytes == 0)
+    return 0;
+  unsigned ScaledBytes =
+      std::min(Bytes * BytesScaleFactor, ScaledCapacityBytes);
+  if (ScaledUsedBytes + ScaledBytes <= ScaledCapacityBytes)
+    return 0;
+  unsigned SimHead = IssueHead, SimTail = IssueTail;
+  unsigned SimUsed = ScaledUsedBytes;
+  unsigned SimCycle = CurrentCycle;
+  unsigned Remain = SimTail != SimHead ? IssueHistory[SimTail].ScaledBytes : 0;
+  unsigned Wait = 0;
+  while (SimUsed + ScaledBytes > ScaledCapacityBytes && SimTail != SimHead) {
+    drainOneCycle(ScaledDrainPerCycle, SimCycle, Latency, SimTail, SimHead,
+                  IssueHistory, SimUsed, Remain);
+    ++SimCycle;
+    ++Wait;
+  }
+  return Wait;
 }
 
 void CacheCapacityHazardRecognizer::EmitInstruction(SUnit *SU) {

@@ -13,8 +13,10 @@
 
 #include "AMDGPUCoExecSchedStrategy.h"
 #include "AMDGPUBarrierLatency.h"
+#include "AMDGPUCacheCapacityHazardRecognizer.h"
 #include "AMDGPUIGroupLP.h"
 #include "GCNHazardRecognizer.h"
+#include "llvm/CodeGen/MultiHazardRecognizer.h"
 #include "llvm/Support/Debug.h"
 
 using namespace llvm;
@@ -644,8 +646,10 @@ unsigned CandidateHeuristics::getStructuralStallCycles(SchedBoundary &Zone,
 
   // Query HazardRecognizer for sequence-dependent hazard penalties.
   if (Zone.HazardRec && Zone.HazardRec->isEnabled()) {
-    auto *HR = static_cast<GCNHazardRecognizer *>(Zone.HazardRec.get());
-    Stall = std::max(Stall, HR->getHazardWaitStates(MI));
+    if (GCNHR)
+      Stall = std::max(Stall, GCNHR->getHazardWaitStates(MI));
+    if (L1HR)
+      Stall = std::max(Stall, L1HR->getHazardWaitStates(MI));
   }
 
   return Stall;
@@ -950,8 +954,21 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   // happen after GCNSchedStrategy::initialize() because
   // GenericScheduler::initialize() calls SchedBoundary::reset(), which deletes
   // and recreates the hazard recognizer each region.
-  Top.HazardRec = std::make_unique<GCNHazardRecognizer>(
+  auto HR = std::make_unique<GCNHazardRecognizer>(
       DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
+  GCNHazardRecognizer *GCNHRPtr = HR.get();
+  AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = nullptr;
+  if (auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(
+          DAG->MF.getSubtarget<GCNSubtarget>())) {
+    L1HRPtr = L1.get();
+    auto Multi = std::make_unique<MultiHazardRecognizer>();
+    Multi->AddHazardRecognizer(std::move(HR));
+    Multi->AddHazardRecognizer(std::move(L1));
+    Top.HazardRec = std::move(Multi);
+  } else {
+    Top.HazardRec = std::move(HR);
+  }
+  Heurs.setHazardRecognizers(GCNHRPtr, L1HRPtr);
 }
 
 void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
@@ -993,18 +1010,23 @@ SUnit *AMDGPUCoExecSchedStrategy::pickNode(bool &IsTopNode) {
 
   LLVM_DEBUG(if (PickedCand) dumpPickSummary(SU, IsTopNode, *PickedCand));
 
+  bool Advanced = false;
   if (PickedPending) {
     unsigned ReadyCycle = SU->TopReadyCycle;
     unsigned CurrentCycle = Top.getCurrCycle();
-    if (ReadyCycle > CurrentCycle)
+    if (ReadyCycle > CurrentCycle) {
       Top.bumpCycle(ReadyCycle);
-
-    // checkHazard() does not expose the exact cycle where the hazard clears.
-    while (Top.checkHazard(SU))
-      Top.bumpCycle(Top.getCurrCycle() + 1);
-
-    Top.releasePending();
+      Advanced = true;
+    }
   }
+
+  while (Top.checkHazard(SU)) {
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+    Advanced = true;
+  }
+
+  if (PickedPending || Advanced)
+    Top.releasePending();
 
   if (SU->isTopReady())
     Top.removeReady(SU);

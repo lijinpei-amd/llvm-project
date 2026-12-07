@@ -61,47 +61,6 @@ struct AMDGPUBlockingCyclesInfo {
 #include "AMDGPUGenSearchableTables.inc"
 } // namespace llvm::AMDGPU
 
-static cl::opt<bool>
-    L1Hazard("amdgpu-l1-hazard", cl::init(false),
-             cl::desc("Enable hazard recognizer for L1 data cache."));
-
-static cl::opt<unsigned>
-    L1Bytes("amdgpu-l1-bytes", cl::init(32),
-            cl::desc("Per thread effective byte size of L1 data cache."));
-namespace {
-
-struct L1SpeedParser : public cl::parser<std::pair<unsigned, unsigned>> {
-  L1SpeedParser(cl::Option &O) : cl::parser<std::pair<unsigned, unsigned>>(O) {}
-
-  bool parse(cl::Option &O, StringRef ArgName, StringRef Arg,
-             std::pair<unsigned, unsigned> &Val) {
-    auto [NumStr, DenStr] = Arg.split('/');
-    unsigned Num;
-    if (NumStr.getAsInteger(0, Num))
-      return O.error("'" + Arg + "' invalid for L1 speed (expected N or N/D)");
-    if (DenStr.empty()) {
-      Val = {Num, 1};
-      return false;
-    }
-    unsigned Den;
-    if (DenStr.getAsInteger(0, Den) || Den == 0)
-      return O.error("'" + Arg +
-                     "' invalid for L1 speed (expected N or N/D with D > 0)");
-    Val = {Num, Den};
-    return false;
-  }
-};
-
-} // end anonymous namespace
-
-static cl::opt<std::pair<unsigned, unsigned>, false, L1SpeedParser>
-    L1Speed("amdgpu-l1-speed", cl::init(std::pair<unsigned, unsigned>{1, 1}),
-            cl::desc("Per thread effective bytes per cycle of L1 data cache "
-                     "(integer N or fraction N/D)."));
-static cl::opt<unsigned>
-    L1Latency("amdgpu-l1-latency", cl::init(0),
-              cl::desc("Minimum cycles before an instruction's L1 data cache "
-                       "space can be freed."));
 SIInstrInfo::SIInstrInfo(const GCNSubtarget &ST)
     : AMDGPUGenInstrInfo(ST, RI, AMDGPU::ADJCALLSTACKUP,
                          AMDGPU::ADJCALLSTACKDOWN),
@@ -11010,16 +10969,12 @@ SIInstrInfo::getSerializableTargetIndices() const {
 static std::unique_ptr<ScheduleHazardRecognizer>
 maybeCombineL1Hazard(std::unique_ptr<ScheduleHazardRecognizer> HazRec,
                      const GCNSubtarget &ST) {
-  if (!L1Hazard)
+  auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(ST);
+  if (!L1)
     return HazRec;
   auto Res = std::make_unique<MultiHazardRecognizer>();
   Res->AddHazardRecognizer(std::move(HazRec));
-  Res->AddHazardRecognizer(
-      std::make_unique<AMDGPU::CacheCapacityHazardRecognizer>(
-          L1Bytes,
-          AMDGPU::BytesPerCycle{L1Speed.getValue().first,
-                                L1Speed.getValue().second},
-          L1Latency, AMDGPU::getIsaVersion(ST.getCPU())));
+  Res->AddHazardRecognizer(std::move(L1));
   return Res;
 }
 

@@ -16,12 +16,14 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/CodeGen/ScheduleHazardRecognizer.h"
-#include "llvm/TargetParser/TargetParser.h"
+#include "llvm/TargetParser/AMDGPUTargetParser.h"
 
+#include <memory>
 #include <utility>
 #include <vector>
 
 namespace llvm {
+class GCNSubtarget;
 namespace AMDGPU {
 
 /// Per-thread effective L1 drain rate as a fraction of bytes per cycle.
@@ -98,10 +100,15 @@ public:
 
   HazardType getHazardType(SUnit *SU, int Stalls) override;
 
+  unsigned getHazardWaitStates(MachineInstr *MI) const;
+
   void AdvanceCycle() override;
 
   void RecedeCycle() override;
 };
+
+std::unique_ptr<CacheCapacityHazardRecognizer>
+createCacheCapacityHazardRecognizer(const GCNSubtarget &ST);
 
 } // namespace AMDGPU
 } // namespace llvm
