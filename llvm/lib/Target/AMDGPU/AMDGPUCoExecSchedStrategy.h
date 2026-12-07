@@ -20,7 +20,10 @@
 
 namespace llvm {
 
+class GCNHazardRecognizer;
+
 namespace AMDGPU {
+class CacheCapacityHazardRecognizer;
 namespace DefaultBufferSizes {
 constexpr unsigned DS = 16;
 } // namespace DefaultBufferSizes
@@ -230,6 +233,8 @@ protected:
   const SIRegisterInfo *SRI;
   const TargetSchedModel *SchedModel;
   const MachineLoopInfo *MLI;
+  GCNHazardRecognizer *GCNHR = nullptr;
+  AMDGPU::CacheCapacityHazardRecognizer *L1HR = nullptr;
   SmallVector<HardwareUnitInfo, 8> HWUInfo;
 
   AMDGPU::CarriedLatency RegionCarriedLatency = AMDGPU::CarriedLatency::Off;
@@ -262,6 +267,12 @@ public:
 
   void initialize(ScheduleDAGMI *DAG, const TargetSchedModel *SchedModel,
                   const TargetRegisterInfo *TRI, const MachineLoopInfo *MLI);
+
+  void setHazardRecognizers(GCNHazardRecognizer *GCN,
+                            AMDGPU::CacheCapacityHazardRecognizer *L1) {
+    GCNHR = GCN;
+    L1HR = L1;
+  }
 
   /// Update the state to reflect that \p SU is going to be scheduled.
   void updateForScheduling(SUnit *SU);
