@@ -46,3 +46,77 @@ body: |
 
     S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %a0, implicit %a1, implicit %a2, implicit %a3, implicit %a4, implicit %a5, implicit %sa0, implicit %sa1, implicit %sa2
 ...
+---
+name: mfma_16x16_copy_feeds_vmem
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $sgpr0_sgpr1_sgpr2_sgpr3, $sgpr4, $vgpr0, $vgpr1
+
+    ; CHECK-LABEL: name: mfma_16x16_copy_feeds_vmem
+    ; CHECK: liveins: $sgpr0_sgpr1_sgpr2_sgpr3, $sgpr4, $vgpr0, $vgpr1
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %rsrc_init:sgpr_128 = COPY $sgpr0_sgpr1_sgpr2_sgpr3
+    ; CHECK-NEXT: %base:sgpr_32 = COPY $sgpr4
+    ; CHECK-NEXT: %off0:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %off1:vgpr_32 = COPY $vgpr1
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %addr:sgpr_32 = S_ADD_U32 %base, 6144, implicit-def dead $scc
+    ; CHECK-NEXT: %rsrc:sgpr_128 = INSERT_SUBREG %rsrc_init, %addr, %subreg.sub0
+    ; CHECK-NEXT: %l0:vreg_128_align2 = BUFFER_LOAD_DWORDX4_OFFEN %off0, %rsrc, 0, 0, 0, 0, implicit $exec :: (dereferenceable load (s128), align 1, addrspace 8)
+    ; CHECK-NEXT: %l1:vreg_128_align2 = BUFFER_LOAD_DWORDX4_OFFEN %off1, %rsrc, 0, 0, 0, 0, implicit $exec :: (dereferenceable load (s128), align 1, addrspace 8)
+    ; CHECK-NEXT: %m1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m2:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc2:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m3:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc3:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %m3, implicit %l0, implicit %l1
+    %rsrc_init:sgpr_128 = COPY $sgpr0_sgpr1_sgpr2_sgpr3
+    %base:sgpr_32 = COPY $sgpr4
+    %off0:vgpr_32 = COPY $vgpr0
+    %off1:vgpr_32 = COPY $vgpr1
+
+    %m0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %m2:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc2:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %m3:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc3:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+
+    %addr:sgpr_32 = S_ADD_U32 %base, 6144, implicit-def dead $scc
+    %rsrc:sgpr_128 = INSERT_SUBREG %rsrc_init, %addr, %subreg.sub0
+    %l0:vreg_128_align2 = BUFFER_LOAD_DWORDX4_OFFEN %off0, %rsrc, 0, 0, 0, 0, implicit $exec :: (dereferenceable load (s128), align 1, addrspace 8)
+    %l1:vreg_128_align2 = BUFFER_LOAD_DWORDX4_OFFEN %off1, %rsrc, 0, 0, 0, 0, implicit $exec :: (dereferenceable load (s128), align 1, addrspace 8)
+
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %m3, implicit %l0, implicit %l1
+...
+---
+name: mfma_16x16_smem_trans
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $sgpr0_sgpr1, $vgpr0
+
+    ; CHECK-LABEL: name: mfma_16x16_smem_trans
+    ; CHECK: liveins: $sgpr0_sgpr1, $vgpr0
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %sptr:sreg_64 = COPY $sgpr0_sgpr1
+    ; CHECK-NEXT: %v0:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %sl0:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM %sptr, 0, 0 :: (dereferenceable invariant load (s32), addrspace 4)
+    ; CHECK-NEXT: %t0:vgpr_32 = V_EXP_F32_e32 %v0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m2:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc2:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %sl0, implicit %t0
+    %sptr:sreg_64 = COPY $sgpr0_sgpr1
+    %v0:vgpr_32 = COPY $vgpr0
+
+    %m0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %m2:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc2:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+
+    %sl0:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM %sptr, 0, 0 :: (dereferenceable invariant load (s32), addrspace 4)
+    %t0:vgpr_32 = V_EXP_F32_e32 %v0, implicit $mode, implicit $exec
+
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %sl0, implicit %t0
+...
