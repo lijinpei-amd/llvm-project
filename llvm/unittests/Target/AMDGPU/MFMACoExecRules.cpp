@@ -85,7 +85,7 @@ TEST_F(AMDGPUMFMACoExecRules, GFX950) {
     // fallback for unrecognized MFMA instructions is to allow everything in
     // every slot, so here we check that we did not encounter the fallback
     // definition of co-exec rules.
-    EXPECT_EQ(Info.Slots[0].Mask, CoExecMask::None) << MCII->getName(Op);
+    EXPECT_EQ(Info.Slots[0].Mask, CoExecMask::CTRL) << MCII->getName(Op);
   }
 }
 
@@ -185,6 +185,9 @@ TEST_F(AMDGPUMFMACoExecRules, StartStages) {
                        getFirstStage(Info, CoExecMask::PK_F32),
                        Info.TotalWindow};
       EXPECT_EQ(Actual, C.Expected)
+          << G.TM.getTargetTriple().str() << ": "
+          << G.TM.getMCInstrInfo()->getName(C.Opcode).str();
+      EXPECT_EQ(getFirstStage(Info, CoExecMask::SMEM), Actual[0])
           << G.TM.getTargetTriple().str() << ": "
           << G.TM.getMCInstrInfo()->getName(C.Opcode).str();
       EXPECT_EQ(getFirstStage(Info, CoExecMask::TRANS), Actual[2])

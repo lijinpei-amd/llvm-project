@@ -68,9 +68,9 @@ static CoExecInfo buildMFMACoExecInfo(unsigned SALU, unsigned Mem,
   Res.Pattern = "undefinedundefinedundefinedundefined";
 
   for (unsigned I = 0; I < Window; ++I) {
-    CoExecMaskT Mask = CoExecMask::None;
+    CoExecMaskT Mask = CoExecMask::CTRL;
     if (I >= SALU)
-      Mask |= CoExecMask::SALU;
+      Mask |= CoExecMask::SALU | CoExecMask::SMEM;
     if (I >= Mem)
       Mask |= CoExecMask::DS | CoExecMask::VMEM;
     if (I >= VALU)
