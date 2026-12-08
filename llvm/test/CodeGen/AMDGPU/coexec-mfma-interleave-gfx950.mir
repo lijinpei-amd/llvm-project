@@ -451,3 +451,59 @@ body: |
 
     S_ENDPGM 0, implicit %m0, implicit %m1, implicit %d0, implicit %d1, implicit %sa0, implicit %sa1
 ...
+---
+name: mfma_scale_valu_dep_latency
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr1, $vgpr4_vgpr5_vgpr6_vgpr7
+
+    ; CHECK-LABEL: name: mfma_scale_valu_dep_latency
+    ; CHECK: liveins: $vgpr0, $vgpr1, $vgpr4_vgpr5_vgpr6_vgpr7
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %x0:vreg_128_align2 = COPY $vgpr4_vgpr5_vgpr6_vgpr7
+    ; CHECK-NEXT: %a:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %b:vgpr_32 = COPY $vgpr1
+    ; CHECK-NEXT: %sc1:vgpr_32 = V_LSHL_OR_B32_e64 %a, 16, %b, implicit $exec
+    ; CHECK-NEXT: %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+    ; CHECK-NEXT: %sa1:sgpr_32 = S_ADD_I32 undef $sgpr12, undef $sgpr13, implicit-def $scc
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 %x0, %x0, undef %acc0:areg_128_align2, 4, 4, %a, %sc1, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %sa0, implicit %sa1
+    %a:vgpr_32 = COPY $vgpr0
+    %b:vgpr_32 = COPY $vgpr1
+    %x0:vreg_128_align2 = COPY $vgpr4_vgpr5_vgpr6_vgpr7
+    %sc1:vgpr_32 = V_LSHL_OR_B32_e64 %a, 16, %b, implicit $exec
+    %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 %x0, %x0, undef %acc0:areg_128_align2, 4, 4, %a, %sc1, 0, 0, implicit $mode, implicit $exec
+    %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+    %sa1:sgpr_32 = S_ADD_I32 undef $sgpr12, undef $sgpr13, implicit-def $scc
+    S_ENDPGM 0, implicit %m0, implicit %sa0, implicit %sa1
+...
+---
+name: mfma_scale_agpr_copy_latency
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $vgpr0
+
+    ; CHECK-LABEL: name: mfma_scale_agpr_copy_latency
+    ; CHECK: liveins: $vgpr0
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %v:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 4, 4, %v, %v, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 4, 4, %v, %v, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m2:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc2:areg_128_align2, 4, 4, %v, %v, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %cp:vreg_128_align2 = COPY %m0
+    ; CHECK-NEXT: %u:vgpr_32 = V_ADD_F32_e32 %cp.sub0, %v, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m1, implicit %m2, implicit %u
+    %v:vgpr_32 = COPY $vgpr0
+    %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 4, 4, %v, %v, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 4, 4, %v, %v, 0, 0, implicit $mode, implicit $exec
+    %m2:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc2:areg_128_align2, 4, 4, %v, %v, 0, 0, implicit $mode, implicit $exec
+    %cp:vreg_128_align2 = COPY %m0
+    %u:vgpr_32 = V_ADD_F32_e32 %cp.sub0, %v, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %m1, implicit %m2, implicit %u
+...

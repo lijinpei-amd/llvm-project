@@ -39,6 +39,100 @@ public:
   void schedule() override {}
 };
 
+// Raises PreRA data-dependency latencies for GFX90A+ MFMA hazards so coexec
+// does not issue consumers before hardware wait states expire.
+class CoExecMFMAHazardLatency final : public ScheduleDAGMutation {
+  static void setEdgeMinLatency(SDep &PredDep, SUnit &SU, unsigned MinLat) {
+    if (PredDep.getLatency() >= MinLat)
+      return;
+    SUnit *PredSU = PredDep.getSUnit();
+    SDep ForwardD = PredDep;
+    ForwardD.setSUnit(&SU);
+    for (SDep &SuccDep : PredSU->Succs) {
+      if (SuccDep == ForwardD) {
+        SuccDep.setLatency(MinLat);
+        break;
+      }
+    }
+    PredDep.setLatency(MinLat);
+    PredSU->setHeightDirty();
+    SU.setDepthDirty();
+  }
+
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    const GCNSubtarget &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+    if (!ST.hasGFX90AInsts())
+      return;
+
+    const auto *SII = static_cast<const SIInstrInfo *>(DAG->TII);
+    const auto *SRI = static_cast<const SIRegisterInfo *>(DAG->TRI);
+    const TargetSchedModel *SchedModel = DAG->getSchedModel();
+    const MachineRegisterInfo &MRI = DAG->MRI;
+
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr *UseMI = SU.getInstr();
+      if (!UseMI)
+        continue;
+
+      if (SIInstrInfo::isMFMA(*UseMI)) {
+        // GFX90A+ requires 2 wait states after a non-DOT VALU writes a VGPR
+        // read by an MFMA (including scale_src0/scale_src1).
+        for (SDep &PredDep : SU.Preds) {
+          if (PredDep.getKind() != SDep::Data || !PredDep.getReg())
+            continue;
+          const MachineInstr *DefMI = PredDep.getSUnit()->getInstr();
+          if (!DefMI)
+            continue;
+          if (SIInstrInfo::isVALU(*DefMI, /*AllowLDSDMA=*/false) &&
+              !SIInstrInfo::isMFMA(*DefMI) && !SIInstrInfo::isDOT(*DefMI) &&
+              SRI->isVectorRegister(MRI, PredDep.getReg()))
+            setEdgeMinLatency(PredDep, SU, 3);
+        }
+        continue;
+      }
+
+      if (!ST.hasGFX940Insts())
+        continue;
+
+      bool IsMemOrExp = SIInstrInfo::isVMEM(*UseMI) ||
+                        SIInstrInfo::isDS(*UseMI) ||
+                        SIInstrInfo::isEXP(*UseMI);
+      bool IsVALU = SIInstrInfo::isVALU(*UseMI, /*AllowLDSDMA=*/false);
+      bool IsCrossBankCopy =
+          UseMI->isCopy() && UseMI->getNumOperands() >= 2 &&
+          UseMI->getOperand(0).isReg() && UseMI->getOperand(1).isReg() &&
+          SRI->isAGPR(MRI, UseMI->getOperand(0).getReg()) !=
+              SRI->isAGPR(MRI, UseMI->getOperand(1).getReg());
+      if (!IsMemOrExp && !IsVALU && !IsCrossBankCopy)
+        continue;
+
+      for (SDep &PredDep : SU.Preds) {
+        if (PredDep.getKind() != SDep::Data || !PredDep.getReg())
+          continue;
+        const MachineInstr *DefMI = PredDep.getSUnit()->getInstr();
+        if (!DefMI || !SIInstrInfo::isMFMA(*DefMI))
+          continue;
+
+        unsigned NumPasses = SchedModel->computeInstrLatency(DefMI);
+        unsigned WaitStates = 0;
+        if (SIInstrInfo::isDGEMM(DefMI->getOpcode())) {
+          if (NumPasses == 4)
+            WaitStates = IsMemOrExp ? 9 : 6;
+          else
+            WaitStates = IsMemOrExp ? 18 : (ST.hasGFX950Insts() ? 19 : 11);
+        } else if (SII->isXDL(*DefMI)) {
+          WaitStates =
+              NumPasses + 3 + (NumPasses != 2 && ST.hasGFX950Insts());
+        } else {
+          WaitStates = NumPasses + 2;
+        }
+        setEdgeMinLatency(PredDep, SU, WaitStates + 1);
+      }
+    }
+  }
+};
+
 } // namespace
 
 static SUnit *pickOnlyChoice(SchedBoundary &Zone) {
@@ -1260,6 +1354,7 @@ llvm::createGCNCoExecMachineScheduler(MachineSchedContext *C) {
       C, std::make_unique<AMDGPUCoExecSchedStrategy>(C));
   DAG->addMutation(createIGroupLPDAGMutation(AMDGPU::SchedulingPhase::Initial));
   DAG->addMutation(createAMDGPUBarrierLatencyDAGMutation(C->MF));
+  DAG->addMutation(std::make_unique<CoExecMFMAHazardLatency>());
   return DAG;
 }
 
