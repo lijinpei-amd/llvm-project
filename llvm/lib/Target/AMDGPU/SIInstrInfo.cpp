@@ -11014,11 +11014,10 @@ SIInstrInfo::CreateTargetMIHazardRecognizer(const InstrItineraryData *II,
     return maybeCombineL1Hazard(std::make_unique<GCNHazardRecognizer>(DAG->MF),
                                 ST)
         .release();
-  return maybeCombineL1Hazard(
-             std::unique_ptr<ScheduleHazardRecognizer>(
-                 TargetInstrInfo::CreateTargetMIHazardRecognizer(II, DAG)),
-             ST)
-      .release();
+  // The pre-RA generic strategies schedule bidirectionally, and the L1 cache
+  // capacity recognizer only models top-down issue (it cannot recede). The
+  // top-down coexec strategy attaches its own L1 recognizer to its top zone.
+  return TargetInstrInfo::CreateTargetMIHazardRecognizer(II, DAG);
 }
 
 std::pair<unsigned, unsigned>
