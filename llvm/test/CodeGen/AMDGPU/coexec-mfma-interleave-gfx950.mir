@@ -236,3 +236,123 @@ body: |
 
     S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %sl0, implicit %t0
 ...
+---
+name: mfma_scale_16x16_f4_interleave
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $vgpr0
+
+    ; V_MFMA_SCALE 16x16x128 f4/f4 occupies 2 issue slots (LD_SCALE + XDL2x)
+    ; with 4-cycle occupancy: only 1 SALU (slot 2) + 1 DS_READ (slot 3) fit
+    ; before the next V_MFMA_SCALE's LD_SCALE (slot 4). When no SALU is ready,
+    ; at most 1 DS_READ fits between back-to-back scaled MFMAs.
+    ; CHECK-LABEL: name: mfma_scale_16x16_f4_interleave
+    ; CHECK: liveins: $vgpr0
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %addr:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+    ; CHECK-NEXT: %d0:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %d1:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 16, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: %m2:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s2:vreg_128_align2, undef %s3:vreg_128_align2, undef %acc2:areg_128_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %d2:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 32, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: %d3:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 48, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %d0, implicit %d1, implicit %d2, implicit %d3, implicit %sa0
+    %addr:vgpr_32 = COPY $vgpr0
+
+    %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    %m2:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s2:vreg_128_align2, undef %s3:vreg_128_align2, undef %acc2:areg_128_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+
+    %d0:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %d1:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 16, 0, implicit $exec :: (load (s128), addrspace 3)
+    %d2:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 32, 0, implicit $exec :: (load (s128), addrspace 3)
+    %d3:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 48, 0, implicit $exec :: (load (s128), addrspace 3)
+
+    %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %d0, implicit %d1, implicit %d2, implicit %d3, implicit %sa0
+...
+---
+name: mfma_scale_16x16_f8_interleave
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $vgpr0
+
+    ; V_MFMA_SCALE 16x16x128 f8/f4 occupies 2 issue slots with 8-cycle occupancy:
+    ; slot 2 = SALU, slot 3 = DS (VALU disallowed), slots 4..7 = 4 VALUs,
+    ; slot 8 = next V_MFMA_SCALE (LD_SCALE).
+    ; CHECK-LABEL: name: mfma_scale_16x16_f8_interleave
+    ; CHECK: liveins: $vgpr0
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %addr:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f4_e64 undef %s0:vreg_256_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 0, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+    ; CHECK-NEXT: %d0:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: %a0:vgpr_32 = V_ADD_F32_e32 undef %v0:vgpr_32, undef %v1:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a1:vgpr_32 = V_ADD_F32_e32 undef %v1:vgpr_32, undef %v2:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a2:vgpr_32 = V_ADD_F32_e32 undef %v2:vgpr_32, undef %v3:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a3:vgpr_32 = V_ADD_F32_e32 undef %v3:vgpr_32, undef %v4:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f4_e64 undef %s0:vreg_256_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 0, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a4:vgpr_32 = V_ADD_F32_e32 undef %v4:vgpr_32, undef %v5:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a5:vgpr_32 = V_ADD_F32_e32 undef %v5:vgpr_32, undef %v0:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %m1, implicit %sa0, implicit %d0, implicit %a0, implicit %a1, implicit %a2, implicit %a3, implicit %a4, implicit %a5
+    %addr:vgpr_32 = COPY $vgpr0
+
+    %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f4_e64 undef %s0:vreg_256_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 0, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f4_e64 undef %s0:vreg_256_align2, undef %s1:vreg_128_align2, undef %acc1:areg_128_align2, 0, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+
+    %a0:vgpr_32 = V_ADD_F32_e32 undef %v0:vgpr_32, undef %v1:vgpr_32, implicit $mode, implicit $exec
+    %a1:vgpr_32 = V_ADD_F32_e32 undef %v1:vgpr_32, undef %v2:vgpr_32, implicit $mode, implicit $exec
+    %a2:vgpr_32 = V_ADD_F32_e32 undef %v2:vgpr_32, undef %v3:vgpr_32, implicit $mode, implicit $exec
+    %a3:vgpr_32 = V_ADD_F32_e32 undef %v3:vgpr_32, undef %v4:vgpr_32, implicit $mode, implicit $exec
+    %a4:vgpr_32 = V_ADD_F32_e32 undef %v4:vgpr_32, undef %v5:vgpr_32, implicit $mode, implicit $exec
+    %a5:vgpr_32 = V_ADD_F32_e32 undef %v5:vgpr_32, undef %v0:vgpr_32, implicit $mode, implicit $exec
+
+    %d0:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %sa0, implicit %d0, implicit %a0, implicit %a1, implicit %a2, implicit %a3, implicit %a4, implicit %a5
+...
+---
+name: mfma_scale_32x32_f4_interleave
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+
+    ; V_MFMA_SCALE 32x32x64 f4/f4 occupies 2 issue slots with 8-cycle occupancy:
+    ; slot 2 = SALU, slots 3..7 = 5 VALUs, slot 8 = next V_MFMA_SCALE.
+    ; CHECK-LABEL: name: mfma_scale_32x32_f4_interleave
+    ; CHECK: %m0:areg_512_align2 = V_MFMA_SCALE_F32_32X32X64_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_512_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+    ; CHECK-NEXT: %a0:vgpr_32 = V_ADD_F32_e32 undef %v0:vgpr_32, undef %v1:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a1:vgpr_32 = V_ADD_F32_e32 undef %v1:vgpr_32, undef %v2:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a2:vgpr_32 = V_ADD_F32_e32 undef %v2:vgpr_32, undef %v3:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a3:vgpr_32 = V_ADD_F32_e32 undef %v3:vgpr_32, undef %v4:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a4:vgpr_32 = V_ADD_F32_e32 undef %v4:vgpr_32, undef %v5:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m1:areg_512_align2 = V_MFMA_SCALE_F32_32X32X64_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_512_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %a5:vgpr_32 = V_ADD_F32_e32 undef %v5:vgpr_32, undef %v0:vgpr_32, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %m1, implicit %sa0, implicit %a0, implicit %a1, implicit %a2, implicit %a3, implicit %a4, implicit %a5
+    %m0:areg_512_align2 = V_MFMA_SCALE_F32_32X32X64_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_512_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_512_align2 = V_MFMA_SCALE_F32_32X32X64_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc1:areg_512_align2, 4, 4, undef %sc0:vgpr_32, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+
+    %a0:vgpr_32 = V_ADD_F32_e32 undef %v0:vgpr_32, undef %v1:vgpr_32, implicit $mode, implicit $exec
+    %a1:vgpr_32 = V_ADD_F32_e32 undef %v1:vgpr_32, undef %v2:vgpr_32, implicit $mode, implicit $exec
+    %a2:vgpr_32 = V_ADD_F32_e32 undef %v2:vgpr_32, undef %v3:vgpr_32, implicit $mode, implicit $exec
+    %a3:vgpr_32 = V_ADD_F32_e32 undef %v3:vgpr_32, undef %v4:vgpr_32, implicit $mode, implicit $exec
+    %a4:vgpr_32 = V_ADD_F32_e32 undef %v4:vgpr_32, undef %v5:vgpr_32, implicit $mode, implicit $exec
+    %a5:vgpr_32 = V_ADD_F32_e32 undef %v5:vgpr_32, undef %v0:vgpr_32, implicit $mode, implicit $exec
+
+    %sa0:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %sa0, implicit %a0, implicit %a1, implicit %a2, implicit %a3, implicit %a4, implicit %a5
+...

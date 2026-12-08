@@ -89,23 +89,30 @@ CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode,
                                            const GCNSubtarget &ST) {
   const MAIInstInfo *Info = getMAIInstInfoHelper(Opcode);
   MFMAVariant Variant = Info ? Info->Variant : MFMAVariant::Unknown;
+  // Scaled MFMAs consume an extra LD_SCALE issue slot before XDL2x.
+  const unsigned Extra =
+      AMDGPU::hasNamedOperand(Opcode, AMDGPU::OpName::scale_src0) ? 1 : 0;
 
   switch (Variant) {
   case MFMAVariant::XDL2x_4Pass: {
-    return buildMFMACoExecInfo(/*SALU=*/1, /*Mem=*/2, /*VALU=*/2, /*MFMA=*/4,
-                               /*PkF32=*/7, /*Window=*/8);
+    return buildMFMACoExecInfo(/*SALU=*/1 + Extra, /*Mem=*/2 + Extra,
+                               /*VALU=*/2 + Extra, /*MFMA=*/4,
+                               /*PkF32=*/7 + Extra, /*Window=*/8 + Extra);
   }
   case MFMAVariant::XDL2x_8Pass: {
-    return buildMFMACoExecInfo(/*SALU=*/1, /*Mem=*/2, /*VALU=*/2, /*MFMA=*/8,
-                               /*PkF32=*/11, /*Window=*/12);
+    return buildMFMACoExecInfo(/*SALU=*/1 + Extra, /*Mem=*/2 + Extra,
+                               /*VALU=*/2 + Extra, /*MFMA=*/8,
+                               /*PkF32=*/11 + Extra, /*Window=*/12 + Extra);
   }
   case MFMAVariant::XDL2x_F8_8Pass: {
-    return buildMFMACoExecInfo(/*SALU=*/1, /*Mem=*/2, /*VALU=*/3, /*MFMA=*/8,
-                               /*PkF32=*/11, /*Window=*/12);
+    return buildMFMACoExecInfo(/*SALU=*/1 + Extra, /*Mem=*/2 + Extra,
+                               /*VALU=*/3 + Extra, /*MFMA=*/8,
+                               /*PkF32=*/11 + Extra, /*Window=*/12 + Extra);
   }
   case MFMAVariant::XDL2x_F8_16Pass: {
-    return buildMFMACoExecInfo(/*SALU=*/1, /*Mem=*/2, /*VALU=*/3, /*MFMA=*/16,
-                               /*PkF32=*/19, /*Window=*/20);
+    return buildMFMACoExecInfo(/*SALU=*/1 + Extra, /*Mem=*/2 + Extra,
+                               /*VALU=*/3 + Extra, /*MFMA=*/16,
+                               /*PkF32=*/19 + Extra, /*Window=*/20 + Extra);
   }
   case MFMAVariant::SMFMAC2x_4Pass: {
     return buildMFMACoExecInfo(/*SALU=*/1, /*Mem=*/2, /*VALU=*/3, /*MFMA=*/4,
@@ -974,6 +981,13 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
 void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   Heurs.updateForScheduling(SU);
   GCNSchedStrategy::schedNode(SU, IsTopNode);
+  if (IsTopNode && DAG->MF.getSubtarget<GCNSubtarget>().hasGFX950Insts() &&
+      SIInstrInfo::isMFMA(*SU->getInstr()) &&
+      AMDGPU::hasNamedOperand(SU->getInstr()->getOpcode(),
+                              AMDGPU::OpName::scale_src0)) {
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+    Top.releasePending();
+  }
 }
 
 SUnit *AMDGPUCoExecSchedStrategy::pickNode(bool &IsTopNode) {
