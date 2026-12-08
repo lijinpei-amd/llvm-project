@@ -272,6 +272,8 @@ public:
     L1HR = L1;
   }
 
+  bool inCoExecWindow() const;
+
   /// Update the state to reflect that \p SU is going to be scheduled.
   void updateForScheduling(SUnit *SU);
 

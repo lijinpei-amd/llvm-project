@@ -116,6 +116,7 @@ void GCNHazardRecognizer::schedulerReset() {
   CurrentCoExecStage = std::nullopt;
   CyclesUntilTRANS = 0;
   CyclesUntilVALU = 0;
+  CyclesUntilM0LdsDma = 0;
   ActiveCoExecInfo = AMDGPU::CoExecInfo();
   CoExecWindowLog.fill('.');
 }
@@ -183,6 +184,8 @@ void GCNHazardRecognizer::schedulerAdvanceCycle() {
     --CyclesUntilTRANS;
   if (CyclesUntilVALU > 0)
     --CyclesUntilVALU;
+  if (CyclesUntilM0LdsDma > 0)
+    --CyclesUntilM0LdsDma;
 
   // Advance WMMA co-execution window.
   if (CurrentCoExecStage.has_value()) {
@@ -289,6 +292,27 @@ void GCNHazardRecognizer::updateMultiCycleVALUState(const MachineInstr &MI) {
                       << BlockingCycles
                       << ", CyclesUntilVALU=" << CyclesUntilVALU << "\n");
   }
+}
+
+void GCNHazardRecognizer::updateM0LdsDmaState(const MachineInstr &MI) {
+  if (!hasCoExecWindowModel() || !ST.hasReadM0LdsDmaHazard())
+    return;
+  if (!MI.definesRegister(AMDGPU::M0, /*TRI=*/nullptr))
+    return;
+  if (!SIInstrInfo::isSALU(MI) && !MI.isCopy())
+    return;
+
+  // PostRA inserts an s_nop if an LDS-DMA immediately follows an SALU write to
+  // $m0 (including PreRA `$m0 = COPY`). Seed with 2 so bumpCycle's AdvanceCycle
+  // exposes 1 wait state to the next pick.
+  CyclesUntilM0LdsDma = 2;
+}
+
+unsigned
+GCNHazardRecognizer::checkM0LdsDmaHazard(const MachineInstr &MI) const {
+  if (!CyclesUntilM0LdsDma || !SIInstrInfo::isLDSDMA(MI))
+    return 0;
+  return CyclesUntilM0LdsDma;
 }
 
 AMDGPU::CoExecMaskT
@@ -424,6 +448,7 @@ void GCNHazardRecognizer::schedulerEmitInstruction(MachineInstr *MI) {
   updateWMMAWindowState(*MI);
   updateTRANSState(*MI);
   updateMultiCycleVALUState(*MI);
+  updateM0LdsDmaState(*MI);
 }
 
 void GCNHazardRecognizer::EmitInstruction(SUnit *SU) {
@@ -548,6 +573,8 @@ GCNHazardRecognizer::getHazardType(SUnit *SU, int Stalls) {
     if (checkTRANSHazard(*MI) > 0)
       return Hazard;
     if (checkMultiCycleVALUHazard(*MI) > 0)
+      return Hazard;
+    if (checkM0LdsDmaHazard(*MI) > 0)
       return Hazard;
     // The remaining checks are all defined by register dependences.
     if (!hasPhysRegs())
@@ -709,6 +736,7 @@ unsigned GCNHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
     W = std::max(W, checkTRANSHazard(*MI));
     W = std::max(W, checkMultiCycleVALUHazard(*MI));
     W = std::max(W, checkMultiShadowHazard(*MI));
+    W = std::max(W, checkM0LdsDmaHazard(*MI));
     // The remaining checks are all defined by register dependences.
     if (!hasPhysRegs())
       return W;
