@@ -107,6 +107,9 @@ private:
   /// Tracks cycles until next VALU after multi-cycle VALU (CVT hazard).
   unsigned CyclesUntilVALU = 0;
 
+  /// Tracks cycles until an LDS-DMA can read $m0 after a scalar write to $m0.
+  unsigned CyclesUntilM0LdsDma = 0;
+
   /// Debug: log of what was scheduled at each stage of the co-exec window.
   /// '.' = not yet reached, '-' = stall, else CoExecMask short char.
   std::array<char, AMDGPU::MaxCoExecStages> CoExecWindowLog;
@@ -129,6 +132,9 @@ private:
   /// that would conflict with an active multi-cycle VALU pipeline.
   unsigned checkMultiCycleVALUHazard(const MachineInstr &MI) const;
 
+  /// Check GFX9 ReadM0LdsDmaHazard in scheduler mode.
+  unsigned checkM0LdsDmaHazard(const MachineInstr &MI) const;
+
   /// Check if we have both a TRANS and WMMA window active. If so, for VALU
   /// instructions, return the number of stall cycles until one shadow clears.
   unsigned checkMultiShadowHazard(const MachineInstr &MI) const;
@@ -141,6 +147,9 @@ private:
 
   /// Update multi-cycle VALU state when an instruction is emitted.
   void updateMultiCycleVALUState(const MachineInstr &MI);
+
+  /// Update GFX9 $m0 -> LDS-DMA wait state when an instruction is emitted.
+  void updateM0LdsDmaState(const MachineInstr &MI);
 
   /// Scheduler-mode part of EmitInstruction().
   void schedulerEmitInstruction(MachineInstr *MI);
@@ -316,6 +325,9 @@ public:
   //===--------------------------------------------------------------------===//
   // Co-execution Window Queries
   //===--------------------------------------------------------------------===//
+
+  /// Returns true if currently inside an active WMMA/MFMA co-execution window.
+  bool inCoExecWindow() const { return CurrentCoExecStage.has_value(); }
 
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,

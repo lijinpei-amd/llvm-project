@@ -413,6 +413,13 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   }
 }
 
+/// Returns true if \p MI is a PreRA copy defining the physical $m0 register,
+/// which always lowers to S_MOV_B32 m0, src (SALU) rather than coalescing away.
+static bool isM0DefCopy(const MachineInstr &MI) {
+  return MI.isCopy() && MI.getNumOperands() >= 1 && MI.getOperand(0).isReg() &&
+         MI.getOperand(0).getReg() == AMDGPU::M0;
+}
+
 InstructionFlavor llvm::AMDGPU::classifyFlavor(const MachineInstr &MI,
                                                const SIInstrInfo &SII) {
   if (MI.isDebugInstr())
@@ -618,6 +625,10 @@ void CandidateHeuristics::updateForScheduling(SUnit *SU) {
   HardwareUnitInfo *HWUI = getHWUIFromFlavor(classifyFlavor(*MI, *SII));
   assert(HWUI);
   HWUI->markScheduled(SU, getHWUICyclesForMI(MI));
+}
+
+bool CandidateHeuristics::inCoExecWindow() const {
+  return GCNHR && GCNHR->inCoExecWindow();
 }
 
 void CandidateHeuristics::initialize(ScheduleDAGMI *SchedDAG,
@@ -991,6 +1002,16 @@ bool CandidateHeuristics::tryMemoryPipeline(
   if (!(TryIsMemoryPipeline || CandIsMemoryPipeline))
     return false;
 
+  // Inside an active co-execution window, do not let DMA preempt a ready
+  // WMMA/MFMA: issuing the matrix op at its occupancy slot avoids dilating
+  // the matrix pipeline while letting the DMA issue in the next shadow.
+  if (GCNHR && GCNHR->inCoExecWindow() &&
+      ((TryFlavor == InstructionFlavor::DMA &&
+        CandFlavor == InstructionFlavor::WMMA) ||
+       (CandFlavor == InstructionFlavor::DMA &&
+        TryFlavor == InstructionFlavor::WMMA)))
+    return false;
+
   if (TryIsMemoryPipeline)
     TryIsMemoryPipeline &= getStallCosts(TryCand.SU, Zone).Effective == 0;
 
@@ -1203,12 +1224,25 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
 
 void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   Heurs.updateForScheduling(SU);
+  const GCNSubtarget &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  // On GFX9, GenericScheduler::reschedulePhysReg would pull a single-use
+  // `$m0 = COPY` directly above its LDS-DMA consumer, creating a 1-cycle
+  // ReadM0LdsDmaHazard that PostRA must pad with s_nop 0. Keep `$m0 = COPY`
+  // where coexec scheduled it instead.
+  bool SuppressM0Reschedule = IsTopNode && ST.hasReadM0LdsDmaHazard() &&
+                              SIInstrInfo::isLDSDMA(*SU->getInstr());
+  bool SavedHasPhysRegUses = SU->hasPhysRegUses;
+  if (SuppressM0Reschedule)
+    SU->hasPhysRegUses = false;
   GCNSchedStrategy::schedNode(SU, IsTopNode);
+  if (SuppressM0Reschedule)
+    SU->hasPhysRegUses = SavedHasPhysRegUses;
+
   // gfx950 V_MFMA_SCALE_* instructions issue as two consecutive quad-cycle
   // micro-ops (V_MFMA_LD_SCALE_B32 + XDL2x). Advance one additional cycle
   // after the normal issue bump so the co-execution window, L1 cache drain,
   // and scheduler cycle counter reflect both issue slots.
-  if (IsTopNode && DAG->MF.getSubtarget<GCNSubtarget>().hasGFX950Insts() &&
+  if (IsTopNode && ST.hasGFX950Insts() &&
       SIInstrInfo::isMFMA(*SU->getInstr()) &&
       AMDGPU::hasNamedOperand(SU->getInstr()->getOpcode(),
                               AMDGPU::OpName::scale_src0)) {
@@ -1368,8 +1402,17 @@ bool AMDGPUCoExecSchedStrategy::tryCandidateCoexec(SchedCandidate &Cand,
   }
 
   // Bias PhysReg Defs and copies to their uses and defined respectively.
-  if (tryGreater(biasPhysReg(TryCand.SU, TryCand.AtTop),
-                 biasPhysReg(Cand.SU, Cand.AtTop), TryCand, Cand, PhysReg))
+  // Inside an active co-execution window, do not force `$m0 = COPY` ahead of
+  // ready WMMA/MFMA ops; it can co-execute in the free SALU/CTRL slot of the
+  // next matrix op instead of stealing the next MFMA's issue slot.
+  bool InWindow = Heurs.inCoExecWindow();
+  auto getPhysRegBias = [InWindow](const SUnit *SU, bool IsTop) {
+    if (IsTop && InWindow && isM0DefCopy(*SU->getInstr()))
+      return 0;
+    return biasPhysReg(SU, IsTop);
+  };
+  if (tryGreater(getPhysRegBias(TryCand.SU, TryCand.AtTop),
+                 getPhysRegBias(Cand.SU, Cand.AtTop), TryCand, Cand, PhysReg))
     return TryCand.Reason != NoCand;
 
   // Avoid exceeding the target's limit.
