@@ -15,8 +15,6 @@
 #include "AMDGPUWaitcntUtils.h"
 #include "GCNSubtarget.h"
 #include "SIInstrInfo.h"
-#include "GCNSubtarget.h"
-#include "SIInstrInfo.h"
 #include "llvm/CodeGen/ScheduleDAG.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
@@ -88,10 +86,15 @@ std::unique_ptr<CacheCapacityHazardRecognizer>
 createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
   if (!L1Hazard)
     return nullptr;
+  unsigned Bytes = L1Bytes;
+  if (!L1Bytes.getNumOccurrences() && ST.hasGFX950Insts())
+    Bytes = 16;
+  std::pair<unsigned, unsigned> Speed = L1Speed.getValue();
+  if (!L1Speed.getNumOccurrences() && ST.hasGFX950Insts())
+    Speed = {5, 4};
   return std::make_unique<CacheCapacityHazardRecognizer>(
-      L1Bytes,
-      BytesPerCycle{L1Speed.getValue().first, L1Speed.getValue().second},
-      L1Latency, getIsaVersion(ST.getCPU()), L1MinBytes, L1LDSDMAMinBytes);
+      Bytes, BytesPerCycle{Speed.first, Speed.second}, L1Latency,
+      getIsaVersion(ST.getCPU()), L1MinBytes, L1LDSDMAMinBytes);
 }
 
 /// Cap on the user-controlled L1 latency. The internal IssueHistory ring
@@ -101,7 +104,7 @@ static constexpr unsigned MaxLatencyClamp = 10000;
 
 namespace {
 unsigned getFallbackVMEMBytes(const MachineInstr &MI) {
-  if (!MI.mayLoad() && !MI.mayStore())
+  if (!MI.mayLoad())
     return 0;
   unsigned Opc = MI.getOpcode();
   if (SIInstrInfo::isMUBUF(MI) && !AMDGPU::getMUBUFIsBufferInv(Opc)) {
@@ -131,6 +134,8 @@ std::optional<unsigned> getInstrVMCNT(MachineInstr *MI, AMDGPU::IsaVersion IV) {
 
 unsigned CacheCapacityHazardRecognizer::getEffectiveCacheBytes(
     const MachineInstr *MI) const {
+  if (!MI->mayLoad())
+    return 0;
   unsigned Res = 0;
   for (auto *MMO : MI->memoperands()) {
     auto AS = MMO->getAddrSpace();
