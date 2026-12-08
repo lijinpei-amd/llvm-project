@@ -260,6 +260,11 @@ protected:
 
   StallCosts getStallCosts(SUnit *SU, SchedBoundary &Zone);
 
+  bool tryEnableResource(unsigned ResourceIdx,
+                         GenericSchedulerBase::SchedCandidate &TryCand,
+                         GenericSchedulerBase::SchedCandidate &Cand,
+                         bool AllowLookDeep) const;
+
 public:
   CandidateHeuristics() = default;
 

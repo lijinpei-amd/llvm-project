@@ -411,3 +411,43 @@ body: |
 
     S_ENDPGM 0, implicit %m0, implicit %m1, implicit %m2, implicit %m3, implicit %v0, implicit %v1
 ...
+---
+name: mfma_unblock_dep_before_secondary
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr1, $vgpr2, $sgpr0
+
+    ; CHECK-LABEL: name: mfma_unblock_dep_before_secondary
+    ; CHECK: liveins: $vgpr0, $vgpr1, $vgpr2, $sgpr0
+    ; CHECK-NEXT: {{  $}}
+    ; CHECK-NEXT: %srca:vgpr_32 = COPY $vgpr1
+    ; CHECK-NEXT: %sel:sgpr_32 = COPY $sgpr0
+    ; CHECK-NEXT: %srcb:vgpr_32 = COPY $vgpr2
+    ; CHECK-NEXT: %addr:vgpr_32 = COPY $vgpr0
+    ; CHECK-NEXT: %sc:vgpr_32 = V_PERM_B32_e64 %srca, %srcb, %sel, implicit $exec
+    ; CHECK-NEXT: %sa0:sgpr_32 = S_ADD_I32 %sel, 1, implicit-def $scc
+    ; CHECK-NEXT: %sa1:sgpr_32 = S_ADD_I32 %sel, 2, implicit-def $scc
+    ; CHECK-NEXT: %d0:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: %d1:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 16, 0, implicit $exec :: (load (s128), addrspace 3)
+    ; CHECK-NEXT: %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 4, 4, %sc, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s2:vreg_128_align2, undef %s3:vreg_128_align2, undef %acc1:areg_128_align2, 4, 4, %sc, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: S_ENDPGM 0, implicit %m0, implicit %m1, implicit %d0, implicit %d1, implicit %sa0, implicit %sa1
+    %addr:vgpr_32 = COPY $vgpr0
+    %srca:vgpr_32 = COPY $vgpr1
+    %srcb:vgpr_32 = COPY $vgpr2
+    %sel:sgpr_32 = COPY $sgpr0
+
+    %d0:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %d1:vreg_128_align2 = DS_READ_B128_gfx9 %addr, 16, 0, implicit $exec :: (load (s128), addrspace 3)
+    %sa0:sgpr_32 = S_ADD_I32 %sel, 1, implicit-def $scc
+    %sa1:sgpr_32 = S_ADD_I32 %sel, 2, implicit-def $scc
+
+    %sc:vgpr_32 = V_PERM_B32_e64 %srca, %srcb, %sel, implicit $exec
+    %m0:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s0:vreg_128_align2, undef %s1:vreg_128_align2, undef %acc0:areg_128_align2, 4, 4, %sc, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64 undef %s2:vreg_128_align2, undef %s3:vreg_128_align2, undef %acc1:areg_128_align2, 4, 4, %sc, undef %sc1:vgpr_32, 0, 0, implicit $mode, implicit $exec
+
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %d0, implicit %d1, implicit %sa0, implicit %sa1
+...

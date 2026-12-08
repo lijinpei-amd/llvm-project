@@ -880,61 +880,60 @@ define amdgpu_kernel void @ds_wmma_loop_carried(ptr addrspace(3) %base, ptr addr
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    global_prefetch_b8 v0, s[64:65] scope:SCOPE_SE
 ; COEXEC-NEXT:    s_mov_b32 s8, 0
-; COEXEC-NEXT:    s_clause 0x1
 ; COEXEC-NEXT:    s_load_b32 s2, s[4:5], 0x0 nv
-; COEXEC-NEXT:    s_load_b64 s[0:1], s[4:5], 0x10 nv
 ; COEXEC-NEXT:    s_mov_b32 s9, s8
+; COEXEC-NEXT:    s_mov_b32 s15, s8
 ; COEXEC-NEXT:    s_mov_b32 s10, s8
 ; COEXEC-NEXT:    s_mov_b32 s11, s8
 ; COEXEC-NEXT:    s_mov_b32 s12, s8
 ; COEXEC-NEXT:    s_mov_b32 s13, s8
 ; COEXEC-NEXT:    s_mov_b32 s14, s8
-; COEXEC-NEXT:    s_mov_b32 s15, s8
+; COEXEC-NEXT:    s_load_b64 s[0:1], s[4:5], 0x10 nv
 ; COEXEC-NEXT:    v_mov_b64_e32 v[70:71], s[14:15]
 ; COEXEC-NEXT:    v_mov_b64_e32 v[68:69], s[12:13]
 ; COEXEC-NEXT:    v_mov_b64_e32 v[66:67], s[10:11]
 ; COEXEC-NEXT:    v_mov_b64_e32 v[64:65], s[8:9]
 ; COEXEC-NEXT:    s_wait_kmcnt 0x0
-; COEXEC-NEXT:    v_mov_b32_e32 v24, s2
+; COEXEC-NEXT:    v_mov_b32_e32 v32, s2
+; COEXEC-NEXT:    ds_load_tr16_b128 v[4:7], v32 offset:64
+; COEXEC-NEXT:    ds_load_tr16_b128 v[0:3], v32
+; COEXEC-NEXT:    ds_load_tr16_b128 v[12:15], v32 offset:320
+; COEXEC-NEXT:    ds_load_tr16_b128 v[8:11], v32 offset:256
+; COEXEC-NEXT:    ds_load_tr16_b128 v[28:31], v32 offset:576
+; COEXEC-NEXT:    ds_load_tr16_b128 v[24:27], v32 offset:512
+; COEXEC-NEXT:    ds_load_tr16_b128 v[76:79], v32 offset:832
+; COEXEC-NEXT:    ds_load_tr16_b128 v[72:75], v32 offset:768
+; COEXEC-NEXT:    ds_load_tr16_b128 v[16:19], v32 offset:128
+; COEXEC-NEXT:    ds_load_tr16_b128 v[20:23], v32 offset:192
+; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v32 offset:384
+; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v32 offset:448
+; COEXEC-NEXT:    ds_load_tr16_b128 v[80:83], v32 offset:640
+; COEXEC-NEXT:    ds_load_tr16_b128 v[84:87], v32 offset:704
+; COEXEC-NEXT:    ds_load_tr16_b128 v[88:91], v32 offset:896
+; COEXEC-NEXT:    ds_load_tr16_b128 v[92:95], v32 offset:960
 ; COEXEC-NEXT:    s_bitcmp1_b32 s0, 0
 ; COEXEC-NEXT:    s_cselect_b32 vcc_lo, exec_lo, 0
 ; COEXEC-NEXT:    s_add_co_i32 s0, s2, s1
-; COEXEC-NEXT:    ds_load_tr16_b128 v[0:3], v24
-; COEXEC-NEXT:    ds_load_tr16_b128 v[4:7], v24 offset:64
-; COEXEC-NEXT:    ds_load_tr16_b128 v[12:15], v24 offset:320
-; COEXEC-NEXT:    ds_load_tr16_b128 v[8:11], v24 offset:256
-; COEXEC-NEXT:    ds_load_tr16_b128 v[20:23], v24 offset:576
-; COEXEC-NEXT:    ds_load_tr16_b128 v[16:19], v24 offset:512
-; COEXEC-NEXT:    ds_load_tr16_b128 v[76:79], v24 offset:832
-; COEXEC-NEXT:    ds_load_tr16_b128 v[72:75], v24 offset:768
-; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v24 offset:128
-; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v24 offset:192
-; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v24 offset:384
-; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v24 offset:448
-; COEXEC-NEXT:    ds_load_tr16_b128 v[80:83], v24 offset:640
-; COEXEC-NEXT:    ds_load_tr16_b128 v[84:87], v24 offset:704
-; COEXEC-NEXT:    ds_load_tr16_b128 v[88:91], v24 offset:896
-; COEXEC-NEXT:    ds_load_tr16_b128 v[92:95], v24 offset:960
 ; COEXEC-NEXT:    s_wait_dscnt 0xe
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[0:7], v[64:71], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[0:7], v[64:71], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0xc
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[8:15], v[64:71], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[8:15], v[64:71], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0xa
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[16:23], v[64:71], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[24:31], v[64:71], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0x8
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[72:79], v[64:71], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[72:79], v[64:71], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0x6
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[40:47], v[64:71], v[48:55]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[16:23], v[64:71], v[56:63]
 ; COEXEC-NEXT:    s_wait_dscnt 0x4
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[56:63], v[64:71], v[32:39]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[40:47], v[64:71], v[48:55]
 ; COEXEC-NEXT:    s_wait_dscnt 0x2
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[80:87], v[64:71], v[24:31]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[80:87], v[64:71], v[32:39]
 ; COEXEC-NEXT:    s_wait_dscnt 0x0
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[88:95], v[64:71], v[16:23]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[88:95], v[64:71], v[24:31]
 ; COEXEC-NEXT:  .LBB3_1: ; %loop
 ; COEXEC-NEXT:    ; =>This Inner Loop Header: Depth=1
 ; COEXEC-NEXT:    s_wait_dscnt 0x4
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[0:7], v[40:47], v[48:55]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[0:7], v[16:23], v[56:63]
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    v_nop
@@ -945,21 +944,21 @@ define amdgpu_kernel void @ds_wmma_loop_carried(ptr addrspace(3) %base, ptr addr
 ; COEXEC-NEXT:    v_mov_b32_e32 v72, s0
 ; COEXEC-NEXT:    s_add_co_i32 s0, s0, s1
 ; COEXEC-NEXT:    s_wait_dscnt 0x0
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[8:15], v[56:63], v[32:39]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[8:15], v[40:47], v[48:55]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[64:71], v[64:71], v[32:39]
 ; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[64:71], v[64:71], v[24:31]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[64:71], v[64:71], v[16:23]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[0:7], v[40:47], v[48:55]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[0:7], v[16:23], v[56:63]
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[0:3], v72
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[4:7], v72 offset:64
-; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v72 offset:128
-; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v72 offset:192
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[8:15], v[56:63], v[32:39]
+; COEXEC-NEXT:    ds_load_tr16_b128 v[16:19], v72 offset:128
+; COEXEC-NEXT:    ds_load_tr16_b128 v[20:23], v72 offset:192
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[8:15], v[40:47], v[48:55]
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[8:11], v72 offset:256
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[12:15], v72 offset:320
-; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v72 offset:384
-; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v72 offset:448
+; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v72 offset:384
+; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v72 offset:448
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[32:39], v[64:71], v[64:71], v[32:39]
 ; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[64:71], v[64:71], v[24:31]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[64:71], v[64:71], v[16:23]
 ; COEXEC-NEXT:    s_cbranch_vccnz .LBB3_1
 ; COEXEC-NEXT:  ; %bb.2: ; %end
 ; COEXEC-NEXT:    s_load_b64 s[0:1], s[4:5], 0x8 nv
@@ -968,14 +967,14 @@ define amdgpu_kernel void @ds_wmma_loop_carried(ptr addrspace(3) %base, ptr addr
 ; COEXEC-NEXT:    v_mov_b32_e32 v0, 0
 ; COEXEC-NEXT:    s_wait_kmcnt 0x0
 ; COEXEC-NEXT:    s_clause 0x7
-; COEXEC-NEXT:    global_store_b128 v0, v[52:55], s[0:1] offset:16
-; COEXEC-NEXT:    global_store_b128 v0, v[48:51], s[0:1]
-; COEXEC-NEXT:    global_store_b128 v0, v[36:39], s[0:1] offset:144
-; COEXEC-NEXT:    global_store_b128 v0, v[32:35], s[0:1] offset:128
-; COEXEC-NEXT:    global_store_b128 v0, v[28:31], s[0:1] offset:272
-; COEXEC-NEXT:    global_store_b128 v0, v[24:27], s[0:1] offset:256
-; COEXEC-NEXT:    global_store_b128 v0, v[20:23], s[0:1] offset:400
-; COEXEC-NEXT:    global_store_b128 v0, v[16:19], s[0:1] offset:384
+; COEXEC-NEXT:    global_store_b128 v0, v[60:63], s[0:1] offset:16
+; COEXEC-NEXT:    global_store_b128 v0, v[56:59], s[0:1]
+; COEXEC-NEXT:    global_store_b128 v0, v[52:55], s[0:1] offset:144
+; COEXEC-NEXT:    global_store_b128 v0, v[48:51], s[0:1] offset:128
+; COEXEC-NEXT:    global_store_b128 v0, v[36:39], s[0:1] offset:272
+; COEXEC-NEXT:    global_store_b128 v0, v[32:35], s[0:1] offset:256
+; COEXEC-NEXT:    global_store_b128 v0, v[28:31], s[0:1] offset:400
+; COEXEC-NEXT:    global_store_b128 v0, v[24:27], s[0:1] offset:384
 ; COEXEC-NEXT:    s_sendmsg sendmsg(MSG_DEALLOC_VGPRS)
 ; COEXEC-NEXT:    s_endpgm
 ;
@@ -1201,66 +1200,65 @@ define amdgpu_kernel void @ds_wmma_no_block_carried(ptr addrspace(3) %base, ptr 
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    global_prefetch_b8 v0, s[64:65] scope:SCOPE_SE
 ; COEXEC-NEXT:    s_mov_b32 s8, 0
-; COEXEC-NEXT:    s_clause 0x1
 ; COEXEC-NEXT:    s_load_b32 s0, s[4:5], 0x0 nv
-; COEXEC-NEXT:    s_load_b32 s1, s[4:5], 0x10 nv
 ; COEXEC-NEXT:    s_mov_b32 s9, s8
+; COEXEC-NEXT:    s_mov_b32 s15, s8
 ; COEXEC-NEXT:    s_mov_b32 s10, s8
 ; COEXEC-NEXT:    s_mov_b32 s11, s8
 ; COEXEC-NEXT:    s_mov_b32 s12, s8
 ; COEXEC-NEXT:    s_mov_b32 s13, s8
 ; COEXEC-NEXT:    s_mov_b32 s14, s8
-; COEXEC-NEXT:    s_mov_b32 s15, s8
+; COEXEC-NEXT:    s_load_b32 s1, s[4:5], 0x10 nv
 ; COEXEC-NEXT:    v_mov_b64_e32 v[102:103], s[14:15]
 ; COEXEC-NEXT:    v_mov_b64_e32 v[100:101], s[12:13]
 ; COEXEC-NEXT:    v_mov_b64_e32 v[98:99], s[10:11]
 ; COEXEC-NEXT:    v_mov_b64_e32 v[96:97], s[8:9]
 ; COEXEC-NEXT:    s_wait_kmcnt 0x0
-; COEXEC-NEXT:    v_mov_b32_e32 v40, s0
+; COEXEC-NEXT:    v_mov_b32_e32 v48, s0
+; COEXEC-NEXT:    ds_load_tr16_b128 v[4:7], v48 offset:64
+; COEXEC-NEXT:    ds_load_tr16_b128 v[0:3], v48
+; COEXEC-NEXT:    ds_load_tr16_b128 v[12:15], v48 offset:320
+; COEXEC-NEXT:    ds_load_tr16_b128 v[8:11], v48 offset:256
+; COEXEC-NEXT:    ds_load_tr16_b128 v[20:23], v48 offset:576
+; COEXEC-NEXT:    ds_load_tr16_b128 v[16:19], v48 offset:512
+; COEXEC-NEXT:    ds_load_tr16_b128 v[28:31], v48 offset:832
+; COEXEC-NEXT:    ds_load_tr16_b128 v[24:27], v48 offset:768
+; COEXEC-NEXT:    ds_load_tr16_b128 v[32:35], v48 offset:128
+; COEXEC-NEXT:    ds_load_tr16_b128 v[36:39], v48 offset:192
+; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v48 offset:384
+; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v48 offset:448
+; COEXEC-NEXT:    ds_load_tr16_b128 v[64:67], v48 offset:640
+; COEXEC-NEXT:    ds_load_tr16_b128 v[68:71], v48 offset:704
+; COEXEC-NEXT:    ds_load_tr16_b128 v[88:91], v48 offset:896
+; COEXEC-NEXT:    ds_load_tr16_b128 v[92:95], v48 offset:960
 ; COEXEC-NEXT:    s_bitcmp1_b32 s1, 0
 ; COEXEC-NEXT:    s_cselect_b32 vcc_lo, exec_lo, 0
-; COEXEC-NEXT:    ds_load_tr16_b128 v[0:3], v40
-; COEXEC-NEXT:    ds_load_tr16_b128 v[4:7], v40 offset:64
-; COEXEC-NEXT:    ds_load_tr16_b128 v[12:15], v40 offset:320
-; COEXEC-NEXT:    ds_load_tr16_b128 v[8:11], v40 offset:256
-; COEXEC-NEXT:    ds_load_tr16_b128 v[20:23], v40 offset:576
-; COEXEC-NEXT:    ds_load_tr16_b128 v[16:19], v40 offset:512
-; COEXEC-NEXT:    ds_load_tr16_b128 v[28:31], v40 offset:832
-; COEXEC-NEXT:    ds_load_tr16_b128 v[24:27], v40 offset:768
-; COEXEC-NEXT:    ds_load_tr16_b128 v[32:35], v40 offset:128
-; COEXEC-NEXT:    ds_load_tr16_b128 v[36:39], v40 offset:192
-; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v40 offset:384
-; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v40 offset:448
-; COEXEC-NEXT:    ds_load_tr16_b128 v[80:83], v40 offset:640
-; COEXEC-NEXT:    ds_load_tr16_b128 v[84:87], v40 offset:704
-; COEXEC-NEXT:    ds_load_tr16_b128 v[88:91], v40 offset:896
-; COEXEC-NEXT:    ds_load_tr16_b128 v[92:95], v40 offset:960
 ; COEXEC-NEXT:    s_wait_dscnt 0xe
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[0:7], v[96:103], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[80:87], v[0:7], v[96:103], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0xc
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[64:71], v[8:15], v[96:103], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[8:15], v[96:103], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0xa
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[16:23], v[96:103], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[16:23], v[96:103], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0x8
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[40:47], v[24:31], v[96:103], 0
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[24:31], v[96:103], 0
 ; COEXEC-NEXT:    s_wait_dscnt 0x6
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[32:39], v[96:103], v[72:79]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[80:87], v[32:39], v[96:103], v[80:87]
 ; COEXEC-NEXT:    s_wait_dscnt 0x4
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[64:71], v[56:63], v[96:103], v[64:71]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[40:47], v[96:103], v[72:79]
 ; COEXEC-NEXT:    s_wait_dscnt 0x2
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[80:87], v[96:103], v[48:55]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[64:71], v[96:103], v[56:63]
 ; COEXEC-NEXT:    s_wait_dscnt 0x0
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[40:47], v[88:95], v[96:103], v[40:47]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[88:95], v[96:103], v[48:55]
 ; COEXEC-NEXT:  .LBB4_1: ; %loop
 ; COEXEC-NEXT:    ; =>This Inner Loop Header: Depth=1
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[0:7], v[32:39], v[72:79]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[64:71], v[8:15], v[56:63], v[64:71]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[16:23], v[80:87], v[48:55]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[40:47], v[24:31], v[88:95], v[40:47]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[0:7], v[32:39], v[72:79]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[64:71], v[8:15], v[56:63], v[64:71]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[16:23], v[80:87], v[48:55]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[40:47], v[24:31], v[88:95], v[40:47]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[80:87], v[0:7], v[32:39], v[80:87]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[8:15], v[40:47], v[72:79]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[16:23], v[64:71], v[56:63]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[24:31], v[88:95], v[48:55]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[80:87], v[0:7], v[32:39], v[80:87]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[72:79], v[8:15], v[40:47], v[72:79]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[56:63], v[16:23], v[64:71], v[56:63]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[48:55], v[24:31], v[88:95], v[48:55]
 ; COEXEC-NEXT:    s_cbranch_vccnz .LBB4_1
 ; COEXEC-NEXT:  ; %bb.2: ; %end
 ; COEXEC-NEXT:    s_load_b64 s[0:1], s[4:5], 0x8 nv
@@ -1268,14 +1266,14 @@ define amdgpu_kernel void @ds_wmma_no_block_carried(ptr addrspace(3) %base, ptr 
 ; COEXEC-NEXT:    v_mov_b32_e32 v0, 0
 ; COEXEC-NEXT:    s_wait_kmcnt 0x0
 ; COEXEC-NEXT:    s_clause 0x7
-; COEXEC-NEXT:    global_store_b128 v0, v[76:79], s[0:1] offset:16
-; COEXEC-NEXT:    global_store_b128 v0, v[72:75], s[0:1]
-; COEXEC-NEXT:    global_store_b128 v0, v[68:71], s[0:1] offset:144
-; COEXEC-NEXT:    global_store_b128 v0, v[64:67], s[0:1] offset:128
-; COEXEC-NEXT:    global_store_b128 v0, v[52:55], s[0:1] offset:272
-; COEXEC-NEXT:    global_store_b128 v0, v[48:51], s[0:1] offset:256
-; COEXEC-NEXT:    global_store_b128 v0, v[44:47], s[0:1] offset:400
-; COEXEC-NEXT:    global_store_b128 v0, v[40:43], s[0:1] offset:384
+; COEXEC-NEXT:    global_store_b128 v0, v[84:87], s[0:1] offset:16
+; COEXEC-NEXT:    global_store_b128 v0, v[80:83], s[0:1]
+; COEXEC-NEXT:    global_store_b128 v0, v[76:79], s[0:1] offset:144
+; COEXEC-NEXT:    global_store_b128 v0, v[72:75], s[0:1] offset:128
+; COEXEC-NEXT:    global_store_b128 v0, v[60:63], s[0:1] offset:272
+; COEXEC-NEXT:    global_store_b128 v0, v[56:59], s[0:1] offset:256
+; COEXEC-NEXT:    global_store_b128 v0, v[52:55], s[0:1] offset:400
+; COEXEC-NEXT:    global_store_b128 v0, v[48:51], s[0:1] offset:384
 ; COEXEC-NEXT:    s_sendmsg sendmsg(MSG_DEALLOC_VGPRS)
 ; COEXEC-NEXT:    s_endpgm
 ;

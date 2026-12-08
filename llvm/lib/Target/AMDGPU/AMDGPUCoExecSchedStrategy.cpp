@@ -809,88 +809,62 @@ bool CandidateHeuristics::tryMemoryPipeline(
   return true;
 }
 
+bool CandidateHeuristics::tryEnableResource(
+    unsigned ResourceIdx, GenericSchedulerBase::SchedCandidate &TryCand,
+    GenericSchedulerBase::SchedCandidate &Cand, bool AllowLookDeep) const {
+  const HardwareUnitInfo &HWUI = HWUInfo[ResourceIdx];
+  bool LookDeep = false;
+  if (AllowLookDeep && HWUI.getType() == InstructionFlavor::WMMA) {
+    auto CandFlavor = classifyFlavor(*Cand.SU->getInstr(), *SII);
+    auto TryCandFlavor = classifyFlavor(*TryCand.SU->getInstr(), *SII);
+    LookDeep = (CandFlavor == InstructionFlavor::DS ||
+                TryCandFlavor == InstructionFlavor::DS);
+  }
+
+  SUnit *TargetSU = HWUI.getNextTargetSU(LookDeep);
+  if (!TargetSU)
+    return false;
+
+  bool CandEnables = TargetSU != Cand.SU && DAG->IsReachable(TargetSU, Cand.SU);
+  bool TryCandEnables =
+      TargetSU != TryCand.SU && DAG->IsReachable(TargetSU, TryCand.SU);
+
+  if (!CandEnables && !TryCandEnables)
+    return false;
+
+  if (CandEnables != TryCandEnables) {
+    if (CandEnables) {
+      if (Cand.Reason > GenericSchedulerBase::RegCritical)
+        Cand.Reason = GenericSchedulerBase::RegCritical;
+      return true;
+    }
+    TryCand.Reason = GenericSchedulerBase::RegCritical;
+    return true;
+  }
+
+  // Both enable; prefer the longer critical path.
+  unsigned CandHeight = Cand.SU->getHeight();
+  unsigned TryCandHeight = TryCand.SU->getHeight();
+  if (CandHeight > TryCandHeight) {
+    if (Cand.Reason > GenericSchedulerBase::RegCritical)
+      Cand.Reason = GenericSchedulerBase::RegCritical;
+    return true;
+  }
+  if (CandHeight < TryCandHeight) {
+    TryCand.Reason = GenericSchedulerBase::RegCritical;
+    return true;
+  }
+
+  if (Cand.Reason > GenericSchedulerBase::RegCritical)
+    Cand.Reason = GenericSchedulerBase::RegCritical;
+  return true;
+}
+
 bool CandidateHeuristics::tryCriticalResourceDependency(
     GenericSchedulerBase::SchedCandidate &TryCand,
     GenericSchedulerBase::SchedCandidate &Cand, SchedBoundary *Zone) const {
-
-  auto HasPrioritySU = [this, &Cand, &TryCand](unsigned ResourceIdx) {
-    const HardwareUnitInfo &HWUI = HWUInfo[ResourceIdx];
-
-    auto CandFlavor = classifyFlavor(*Cand.SU->getInstr(), *SII);
-    auto TryCandFlavor = classifyFlavor(*TryCand.SU->getInstr(), *SII);
-    bool LookDeep = (CandFlavor == InstructionFlavor::DS ||
-                     TryCandFlavor == InstructionFlavor::DS) &&
-                    HWUI.getType() == InstructionFlavor::WMMA;
-    auto *TargetSU = HWUI.getNextTargetSU(LookDeep);
-
-    // If we do not have a TargetSU for this resource, then it is not critical.
-    if (!TargetSU)
-      return false;
-
-    return true;
-  };
-
-  auto TryEnablesResource = [&Cand, &TryCand, this](unsigned ResourceIdx) {
-    const HardwareUnitInfo &HWUI = HWUInfo[ResourceIdx];
-    auto CandFlavor = classifyFlavor(*Cand.SU->getInstr(), *SII);
-
-    // We want to ensure our DS order matches WMMA order.
-    bool LookDeep = CandFlavor == InstructionFlavor::DS &&
-                    HWUI.getType() == InstructionFlavor::WMMA;
-    auto *TargetSU = HWUI.getNextTargetSU(LookDeep);
-
-    bool CandEnables =
-        TargetSU != Cand.SU && DAG->IsReachable(TargetSU, Cand.SU);
-    bool TryCandEnables =
-        TargetSU != TryCand.SU && DAG->IsReachable(TargetSU, TryCand.SU);
-
-    if (!CandEnables && !TryCandEnables)
-      return false;
-
-    if (CandEnables && !TryCandEnables) {
-      if (Cand.Reason > GenericSchedulerBase::RegCritical)
-        Cand.Reason = GenericSchedulerBase::RegCritical;
-
-      return true;
-    }
-
-    if (!CandEnables && TryCandEnables) {
-      TryCand.Reason = GenericSchedulerBase::RegCritical;
-      return true;
-    }
-
-    // Both enable, prefer the critical path.
-    unsigned CandHeight = Cand.SU->getHeight();
-    unsigned TryCandHeight = TryCand.SU->getHeight();
-
-    if (CandHeight > TryCandHeight) {
-      if (Cand.Reason > GenericSchedulerBase::RegCritical)
-        Cand.Reason = GenericSchedulerBase::RegCritical;
-
-      return true;
-    }
-
-    if (CandHeight < TryCandHeight) {
-      TryCand.Reason = GenericSchedulerBase::RegCritical;
-      return true;
-    }
-
-    // Same critical path, just prefer original candidate.
-    if (Cand.Reason > GenericSchedulerBase::RegCritical)
-      Cand.Reason = GenericSchedulerBase::RegCritical;
-
-    return true;
-  };
-
   for (unsigned I = 0; I < HWUInfo.size(); I++) {
-    // If we have encountered a resource that is not critical, then neither
-    // candidate enables a critical resource
-    if (!HasPrioritySU(I))
-      continue;
-
-    bool Enabled = TryEnablesResource(I);
-    // If neither has enabled the resource, continue to the next resource
-    if (Enabled)
+    if (tryEnableResource(I, TryCand, Cand, /*AllowLookDeep=*/true))
       return true;
   }
   return false;
@@ -905,8 +879,13 @@ bool CandidateHeuristics::tryCriticalResource(
     bool CandUsesCrit = HWUI.contains(Cand.SU);
     bool TryCandUsesCrit = HWUI.contains(TryCand.SU);
 
-    if (!CandUsesCrit && !TryCandUsesCrit)
+    if (!CandUsesCrit && !TryCandUsesCrit) {
+      // Prioritize unblocking the next matrix op over secondary resources.
+      if (HWUI.getType() == InstructionFlavor::WMMA &&
+          tryEnableResource(I, TryCand, Cand, /*AllowLookDeep=*/false))
+        return true;
       continue;
+    }
 
     if (CandUsesCrit != TryCandUsesCrit) {
       if (CandUsesCrit) {
