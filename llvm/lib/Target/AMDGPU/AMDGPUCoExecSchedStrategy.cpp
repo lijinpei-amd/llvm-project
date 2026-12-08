@@ -92,6 +92,14 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   // needed by printing specific slots in full instead of a key for them.
   Res.Pattern = "undefinedundefinedundefinedundefined";
 
+  // gfx950 V_MFMA_SCALE_* instructions expand in hardware to two consecutive
+  // quad-cycle issue slots: V_MFMA_LD_SCALE_B32 (stage 0) followed by XDL2x
+  // (stage 1). Post-XDL2x co-execution slots and TotalWindow shift by +1, while
+  // the next scaled MFMA's LD_SCALE can issue one slot before the next XDL2x,
+  // keeping the WMMA stage at the instruction's occupancy (4, 8, or 16).
+  const unsigned ExtraIssueSlots =
+      AMDGPU::hasNamedOperand(Opcode, AMDGPU::OpName::scale_src0) ? 1 : 0;
+
   switch (Opcode) {
   // 4-cycle occupancy, 8-cycle window.
   case V_MFMA_F32_16X16X128_F8F6F4_f4_f4_e64:
@@ -155,13 +163,13 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   case V_SMFMAC_F32_16X16X128_FP8_FP8_gfx940:
   case V_SMFMAC_F32_16X16X64_F16_e64:
   case V_SMFMAC_F32_16X16X64_F16_gfx940:
-    Res.TotalWindow = 8;
+    Res.TotalWindow = 8 + ExtraIssueSlots;
     allowCoExec(Res, CoExecMask::CTRL, 0);
-    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1);
+    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1 + ExtraIssueSlots);
     allowCoExec(Res,
                 CoExecMask::DS | CoExecMask::VALU | CoExecMask::TRANS |
                     CoExecMask::VMEM,
-                2);
+                2 + ExtraIssueSlots);
     allowCoExec(Res, CoExecMask::WMMA, 4);
     return Res;
 
@@ -206,15 +214,15 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   case V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f8_vgprcd_e64:
   case V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f8_gfx940_acd:
   case V_MFMA_SCALE_F32_16X16X128_F8F6F4_f8_f8_gfx940_vcd:
-    Res.TotalWindow = 12;
+    Res.TotalWindow = 12 + ExtraIssueSlots;
     allowCoExec(Res, CoExecMask::CTRL, 0);
-    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1);
-    allowCoExec(Res, CoExecMask::DS | CoExecMask::VMEM, 2);
-    allowCoExec(Res, CoExecMask::VALU | CoExecMask::TRANS, 3);
+    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1 + ExtraIssueSlots);
+    allowCoExec(Res, CoExecMask::DS | CoExecMask::VMEM, 2 + ExtraIssueSlots);
+    allowCoExec(Res, CoExecMask::VALU | CoExecMask::TRANS, 3 + ExtraIssueSlots);
     allowCoExec(Res, CoExecMask::WMMA, 8);
     return Res;
 
-  // 4-cycle occupancy, 8-cycle window.
+  // 8-cycle occupancy, 12-cycle window (13 cycles for 2-slot V_MFMA_SCALE).
   case V_MFMA_F32_32X32X64_F8F6F4_f4_f4_e64:
   case V_MFMA_F32_32X32X64_F8F6F4_f4_f4_mac_e64:
   case V_MFMA_F32_32X32X64_F8F6F4_f4_f4_mac_vgprcd_e64:
@@ -281,14 +289,14 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   case V_MFMA_SCALE_F32_32X32X64_F8F6F4_f4_f6_mac_vgprcd_e64:
   case V_MFMA_SCALE_F32_32X32X64_F8F6F4_f6_f4_mac_vgprcd_e64:
   case V_MFMA_SCALE_F32_32X32X64_F8F6F4_f6_f6_mac_vgprcd_e64:
-    Res.TotalWindow = 8;
+    Res.TotalWindow = 12 + ExtraIssueSlots;
     allowCoExec(Res, CoExecMask::CTRL, 0);
-    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1);
+    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1 + ExtraIssueSlots);
     allowCoExec(Res,
                 CoExecMask::DS | CoExecMask::VALU | CoExecMask::TRANS |
                     CoExecMask::VMEM,
-                2);
-    allowCoExec(Res, CoExecMask::WMMA, 4);
+                2 + ExtraIssueSlots);
+    allowCoExec(Res, CoExecMask::WMMA, 8);
     return Res;
 
   // 16-cycle occupancy, 20-cycle window.
@@ -352,11 +360,11 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   case V_MFMA_SCALE_F32_32X32X64_F8F6F4_f8_f6_gfx940_vcd:
   case V_MFMA_SCALE_F32_32X32X64_F8F6F4_f8_f8_gfx940_acd:
   case V_MFMA_SCALE_F32_32X32X64_F8F6F4_f8_f8_gfx940_vcd:
-    Res.TotalWindow = 20;
+    Res.TotalWindow = 20 + ExtraIssueSlots;
     allowCoExec(Res, CoExecMask::CTRL, 0);
-    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1);
-    allowCoExec(Res, CoExecMask::DS | CoExecMask::VMEM, 2);
-    allowCoExec(Res, CoExecMask::VALU | CoExecMask::TRANS, 3);
+    allowCoExec(Res, CoExecMask::SALU | CoExecMask::SMEM, 1 + ExtraIssueSlots);
+    allowCoExec(Res, CoExecMask::DS | CoExecMask::VMEM, 2 + ExtraIssueSlots);
+    allowCoExec(Res, CoExecMask::VALU | CoExecMask::TRANS, 3 + ExtraIssueSlots);
     allowCoExec(Res, CoExecMask::WMMA, 16);
     return Res;
 
@@ -1196,6 +1204,17 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
 void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   Heurs.updateForScheduling(SU);
   GCNSchedStrategy::schedNode(SU, IsTopNode);
+  // gfx950 V_MFMA_SCALE_* instructions issue as two consecutive quad-cycle
+  // micro-ops (V_MFMA_LD_SCALE_B32 + XDL2x). Advance one additional cycle
+  // after the normal issue bump so the co-execution window, L1 cache drain,
+  // and scheduler cycle counter reflect both issue slots.
+  if (IsTopNode && DAG->MF.getSubtarget<GCNSubtarget>().hasGFX950Insts() &&
+      SIInstrInfo::isMFMA(*SU->getInstr()) &&
+      AMDGPU::hasNamedOperand(SU->getInstr()->getOpcode(),
+                              AMDGPU::OpName::scale_src0)) {
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+    Top.releasePending();
+  }
 }
 
 SUnit *AMDGPUCoExecSchedStrategy::pickNode(bool &IsTopNode) {
