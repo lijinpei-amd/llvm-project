@@ -34,7 +34,7 @@ body:             |
   ; CHECK-NEXT:   liveins: $vgpr0_vgpr1, $vgpr2
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.2:
@@ -42,11 +42,11 @@ body:             |
   ; CHECK-NEXT:   liveins: $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   TENSOR_LOAD_TO_LDS_d2 $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15, 0, 0, implicit-def $tensorcnt, implicit $exec, implicit $tensorcnt
-  ; CHECK-NEXT:   ASYNCMARK .TENSOR
+  ; CHECK-NEXT:   ASYNCMARK .TENSOR, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.3:
-  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS, implicit $pasyncmarker
   ; CHECK-NEXT:   S_WAIT_ASYNCCNT 0, implicit-def $asynccnt, implicit $asynccnt
   ; CHECK-NEXT:   S_ENDPGM 0
   bb.0:
@@ -60,7 +60,7 @@ body:             |
     liveins: $vgpr0_vgpr1, $vgpr2
 
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   ; Mask 2046 covers TENSOR only, which is on TENSOR_CNT.
@@ -68,11 +68,11 @@ body:             |
     liveins: $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15
 
     TENSOR_LOAD_TO_LDS_d2 $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15, 0, 0, implicit-def $tensorcnt, implicit $exec, implicit $tensorcnt
-    ASYNCMARK 1
+    ASYNCMARK 1, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   bb.3:
-    WAIT_ASYNCMARK 0, 2
+    WAIT_ASYNCMARK 0, 2, implicit $pasyncmarker
     S_ENDPGM 0
 ...
 ---
@@ -98,9 +98,9 @@ body:             |
   ; CHECK-NEXT:   liveins: $vgpr0_vgpr1, $vgpr2, $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   TENSOR_LOAD_TO_LDS_d2 $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15, 0, 0, implicit-def $tensorcnt, implicit $exec, implicit $tensorcnt
-  ; CHECK-NEXT:   ASYNCMARK .TENSOR
+  ; CHECK-NEXT:   ASYNCMARK .TENSOR, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.2:
@@ -108,12 +108,12 @@ body:             |
   ; CHECK-NEXT:   liveins: $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   TENSOR_LOAD_TO_LDS_d2 $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15, 0, 0, implicit-def $tensorcnt, implicit $exec, implicit $tensorcnt
-  ; CHECK-NEXT:   ASYNCMARK .TENSOR
+  ; CHECK-NEXT:   ASYNCMARK .TENSOR, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.3:
-  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .TENSOR
-  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .TENSOR, implicit $pasyncmarker
+  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS, implicit $pasyncmarker
   ; CHECK-NEXT:   S_WAIT_ASYNCCNT 0, implicit-def $asynccnt, implicit $asynccnt
   ; CHECK-NEXT:   S_WAIT_TENSORCNT 0, implicit-def $tensorcnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_ENDPGM 0
@@ -128,9 +128,9 @@ body:             |
     liveins: $vgpr0_vgpr1, $vgpr2, $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15
 
     TENSOR_LOAD_TO_LDS_d2 $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15, 0, 0, implicit-def $tensorcnt, implicit $exec, implicit $tensorcnt
-    ASYNCMARK 1
+    ASYNCMARK 1, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   ; Marks in TENSOR only; GLOBAL_LOAD_ASYNC_TO_LDS's sequence is empty here.
@@ -138,12 +138,12 @@ body:             |
     liveins: $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15
 
     TENSOR_LOAD_TO_LDS_d2 $sgpr4_sgpr5_sgpr6_sgpr7, $sgpr8_sgpr9_sgpr10_sgpr11_sgpr12_sgpr13_sgpr14_sgpr15, 0, 0, implicit-def $tensorcnt, implicit $exec, implicit $tensorcnt
-    ASYNCMARK 1
+    ASYNCMARK 1, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   bb.3:
-    WAIT_ASYNCMARK 0, 1
-    WAIT_ASYNCMARK 0, 2
+    WAIT_ASYNCMARK 0, 1, implicit $pasyncmarker
+    WAIT_ASYNCMARK 0, 2, implicit $pasyncmarker
     S_ENDPGM 0
 ...
 ---
@@ -169,9 +169,9 @@ body:             |
   ; CHECK-NEXT:   liveins: $vgpr0_vgpr1, $vgpr2
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.2:
@@ -179,11 +179,11 @@ body:             |
   ; CHECK-NEXT:   liveins: $vgpr0_vgpr1, $vgpr2
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.3:
-  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS, implicit $pasyncmarker
   ; CHECK-NEXT:   S_WAIT_ASYNCCNT 0, implicit-def $asynccnt, implicit $asynccnt
   ; CHECK-NEXT:   S_ENDPGM 0
   bb.0:
@@ -197,9 +197,9 @@ body:             |
     liveins: $vgpr0_vgpr1, $vgpr2
 
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   ; One mark in GLOBAL_LOAD_ASYNC_TO_LDS.
@@ -207,11 +207,11 @@ body:             |
     liveins: $vgpr0_vgpr1, $vgpr2
 
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   bb.3:
-    WAIT_ASYNCMARK 0, 2
+    WAIT_ASYNCMARK 0, 2, implicit $pasyncmarker
     S_ENDPGM 0
 ...
 ---
@@ -238,7 +238,7 @@ body:             |
   ; CHECK-NEXT:   liveins: $vgpr0_vgpr1, $vgpr2
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .AllStages
+  ; CHECK-NEXT:   ASYNCMARK .AllStages, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.2:
@@ -246,12 +246,12 @@ body:             |
   ; CHECK-NEXT:   liveins: $vgpr0_vgpr1, $vgpr2
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT:   GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   ASYNCMARK .GLOBAL_LOAD_ASYNC_TO_LDS, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
   ; CHECK-NEXT:   S_BRANCH %bb.3
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.3:
-  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .AllStages
-  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS
+  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .AllStages, implicit $pasyncmarker
+  ; CHECK-NEXT:   WAIT_ASYNCMARK 0, .GLOBAL_LOAD_ASYNC_TO_LDS, implicit $pasyncmarker
   ; CHECK-NEXT:   S_WAIT_ASYNCCNT 0, implicit-def $asynccnt, implicit $asynccnt
   ; CHECK-NEXT:   S_ENDPGM 0
   bb.0:
@@ -264,18 +264,18 @@ body:             |
     liveins: $vgpr0_vgpr1, $vgpr2
 
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 0
+    ASYNCMARK 0, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   bb.2:
     liveins: $vgpr0_vgpr1, $vgpr2
 
     GLOBAL_LOAD_ASYNC_TO_LDS_B32 $vgpr2, $vgpr0_vgpr1, 0, 0, implicit-def $asynccnt, implicit $exec, implicit $asynccnt :: (load (s32), addrspace 1), (store (s32), addrspace 3)
-    ASYNCMARK 2
+    ASYNCMARK 2, implicit-def $pasyncmarker, implicit $pasyncmarker, implicit $asynccnt, implicit $tensorcnt
     S_BRANCH %bb.3
 
   bb.3:
-    WAIT_ASYNCMARK 0, 0
-    WAIT_ASYNCMARK 0, 2
+    WAIT_ASYNCMARK 0, 0, implicit $pasyncmarker
+    WAIT_ASYNCMARK 0, 2, implicit $pasyncmarker
     S_ENDPGM 0
 ...
