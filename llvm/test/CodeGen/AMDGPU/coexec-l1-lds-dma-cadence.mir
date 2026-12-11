@@ -1,0 +1,56 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx950 -run-pass=machine-scheduler \
+# RUN:   -amdgpu-sched-strategy=coexec -amdgpu-l1-hazard \
+# RUN:   -amdgpu-coexec-ldsdma-tile-cadence -amdgpu-l1-bytes=32 -amdgpu-l1-speed=1 \
+# RUN:   -debug-only=amdgpu-ldsdma-cadence -verify-machineinstrs \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s
+
+# CHECK: L1 initial LDS-DMA cycle [[#FIRST:]] footprint 16 reserved 32 available 0
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+18]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+36]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+54]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+72]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+90]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+108]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+126]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+144]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+162]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+180]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+198]]
+# CHECK-NEXT: LDS-DMA bb.1 SU({{[0-9]+}}) cycle [[#FIRST+256]]
+
+---
+name: coexec_l1_lds_dma_cadence
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $sgpr0_sgpr1_sgpr2_sgpr3, $sgpr4, $vgpr0
+
+    %rsrc:sgpr_128 = COPY $sgpr0_sgpr1_sgpr2_sgpr3
+    %lds_base:sreg_32 = COPY $sgpr4
+    %offset:vgpr_32 = COPY $vgpr0
+    S_BRANCH %bb.1
+
+  bb.1:
+    successors: %bb.1
+
+    $m0 = COPY %lds_base
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 0, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 16, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 32, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 48, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 64, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 80, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 96, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 112, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 128, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 144, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 160, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 176, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN %offset, %rsrc, 0, 192, 0, 0, 1, implicit $exec, implicit $m0 :: (load (s128), align 1, addrspace 8), (store (s8192), align 1, addrspace 3)
+    S_BRANCH %bb.1
+...
