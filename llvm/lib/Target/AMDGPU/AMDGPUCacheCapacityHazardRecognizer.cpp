@@ -18,6 +18,7 @@
 #include "llvm/CodeGen/ScheduleDAG.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
 #include <numeric>
@@ -184,19 +185,38 @@ CacheCapacityHazardRecognizer::CacheCapacityHazardRecognizer(
 void CacheCapacityHazardRecognizer::Reset() {
   ScaledUsedBytes = 0;
   CurrentCycle = 0;
+  SchedulerCycle = 0;
+  LdsDmaTileStart = LdsDmaLoadsIssued = NextLdsDmaCycle = 0;
   IssueHead = IssueTail = 0;
+}
+
+void CacheCapacityHazardRecognizer::setLdsDmaPacing(
+    unsigned Spacing, unsigned LoadsPerTile, unsigned TilePeriod) {
+  assert(Spacing && LoadsPerTile && TilePeriod);
+  LdsDmaSpacing = Spacing;
+  LdsDmaLoadsPerTile = LoadsPerTile;
+  LdsDmaTilePeriod = TilePeriod;
+  MaxLookAhead = std::max(MaxLookAhead, TilePeriod);
+}
+
+unsigned CacheCapacityHazardRecognizer::getLdsDmaSpacingWait(
+    const MachineInstr &MI) const {
+  if (SchedulerCycle >= NextLdsDmaCycle ||
+      !SIInstrInfo::mayWriteLDSThroughDMA(MI))
+    return 0;
+  return NextLdsDmaCycle - SchedulerCycle;
 }
 
 void CacheCapacityHazardRecognizer::waitLessThanInstr(unsigned InstrCount) {
   while (historySize() > InstrCount) {
-    AdvanceCycle();
+    advanceCacheCycle();
   }
 }
 
-void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes) {
-  if (Bytes == 0) {
-    return;
-  }
+unsigned CacheCapacityHazardRecognizer::issueBytes(
+    unsigned Bytes, bool FillCache) {
+  if (Bytes == 0)
+    return 0;
   unsigned ScaledBytes = Bytes * BytesScaleFactor;
   // Clamp to ScaledCapacityBytes so an instruction whose footprint exceeds the
   // modeled cache cannot make the drain loop below spin forever. Real-world
@@ -209,14 +229,24 @@ void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes) {
     ScaledBytes = ScaledCapacityBytes;
   }
   while (ScaledUsedBytes + ScaledBytes > ScaledCapacityBytes) {
-    AdvanceCycle();
+    advanceCacheCycle();
   }
-  ScaledUsedBytes += ScaledBytes;
-  IssueHistory[IssueHead] = {ScaledBytes, CurrentCycle};
+  unsigned ReservedBytes =
+      FillCache ? ScaledCapacityBytes - ScaledUsedBytes : ScaledBytes;
+  ScaledUsedBytes += ReservedBytes;
+  IssueHistory[IssueHead] = {ReservedBytes, CurrentCycle};
   IssueHead += 1;
   if (IssueHead == IssueHistory.size())
     IssueHead = 0;
   assert(IssueHead != IssueTail && "Circular buffer overflow");
+  DEBUG_WITH_TYPE("amdgpu-ldsdma-cadence", {
+    if (FillCache)
+      dbgs() << "L1 initial LDS-DMA cycle " << SchedulerCycle << " footprint "
+             << ScaledBytes << " reserved " << ReservedBytes << " available "
+             << ScaledCapacityBytes - ScaledUsedBytes << " scaled bytes ("
+             << BytesScaleFactor << " per byte)\n";
+  });
+  return ScaledBytes;
 }
 
 bool CacheCapacityHazardRecognizer::canWaitLessThanInstr(unsigned InstrCount,
@@ -252,6 +282,8 @@ CacheCapacityHazardRecognizer::getHazardType(MachineInstr *MI, int Stalls) {
     return !VMCNT || canWaitLessThanInstr(*VMCNT, Stalls) ? NoHazard
                                                           : NoopHazard;
   }
+  if (unsigned(Stalls) < getLdsDmaSpacingWait(*MI))
+    return NoopHazard;
   unsigned CacheBytes = getEffectiveCacheBytes(MI);
   return canIssueBytes(CacheBytes, Stalls) ? NoHazard : NoopHazard;
 }
@@ -262,7 +294,7 @@ CacheCapacityHazardRecognizer::getHazardType(SUnit *SU, int Stalls) {
 }
 
 unsigned
-CacheCapacityHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
+CacheCapacityHazardRecognizer::getCapacityWaitStates(MachineInstr *MI) const {
   if (SIInstrInfo::isWaitcnt(MI->getOpcode())) {
     auto VMCNT = getInstrVMCNT(MI, IsaVer);
     if (!VMCNT || historySize() <= *VMCNT)
@@ -314,7 +346,21 @@ void CacheCapacityHazardRecognizer::EmitInstruction(MachineInstr *MI) {
       waitLessThanInstr(*VMCNT);
     return;
   }
-  return issueBytes(getEffectiveCacheBytes(MI));
+  bool Pace = LdsDmaSpacing && SIInstrInfo::mayWriteLDSThroughDMA(*MI);
+  unsigned Charge =
+      issueBytes(getEffectiveCacheBytes(MI), Pace && NextLdsDmaCycle == 0);
+  if (!Pace || !Charge)
+    return;
+
+  if (LdsDmaLoadsIssued == 0)
+    LdsDmaTileStart = SchedulerCycle;
+  unsigned DrainCycles = divideCeil(Charge, ScaledDrainPerCycle);
+  NextLdsDmaCycle = SchedulerCycle + std::max(LdsDmaSpacing, DrainCycles);
+  if (++LdsDmaLoadsIssued == LdsDmaLoadsPerTile) {
+    LdsDmaLoadsIssued = 0;
+    NextLdsDmaCycle = std::max(NextLdsDmaCycle,
+                               LdsDmaTileStart + LdsDmaTilePeriod);
+  }
 }
 
 void CacheCapacityHazardRecognizer::drainOneCycle(
@@ -358,6 +404,11 @@ void CacheCapacityHazardRecognizer::simulateAdvanceCycles(
 }
 
 void CacheCapacityHazardRecognizer::AdvanceCycle() {
+  ++SchedulerCycle;
+  advanceCacheCycle();
+}
+
+void CacheCapacityHazardRecognizer::advanceCacheCycle() {
   // Each cycle drains exactly ScaledDrainPerCycle scaled-units.
   // Unused drain capacity does not carry over to future cycles.
   unsigned Remain =

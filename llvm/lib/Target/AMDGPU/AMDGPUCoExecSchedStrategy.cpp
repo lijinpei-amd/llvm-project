@@ -16,7 +16,9 @@
 #include "AMDGPUCacheCapacityHazardRecognizer.h"
 #include "AMDGPUIGroupLP.h"
 #include "GCNHazardRecognizer.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/CodeGen/MultiHazardRecognizer.h"
+#include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
 
 using namespace llvm;
@@ -28,6 +30,43 @@ using namespace llvm::AMDGPU;
 static constexpr unsigned DefaultCoExecVGPRThresholdPercent = 100;
 
 namespace {
+
+static cl::opt<bool> LDSDMATileCadence(
+    "amdgpu-coexec-ldsdma-tile-cadence", cl::Hidden, cl::init(false),
+    cl::desc("Pace 12-load LDS-DMA tiles in the CoExec scheduler"));
+
+static constexpr unsigned LoadsPerTile = 12;
+static constexpr unsigned LoadGap = 18;
+static constexpr unsigned TilePeriod = 256;
+
+static bool usesLDSDMATileCadence(ScheduleDAGMI &DAG) {
+  if (!LDSDMATileCadence || !DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
+    return false;
+  const MachineBasicBlock *MBB = DAG.begin()->getParent();
+  return MBB->isSuccessor(MBB);
+}
+
+static SmallPtrSet<const SUnit *, 32> nextLoadPredecessors(ScheduleDAGMI &DAG) {
+  auto Next = llvm::find_if(DAG.SUnits, [](const SUnit &SU) {
+    return !SU.isScheduled &&
+           SIInstrInfo::mayWriteLDSThroughDMA(*SU.getInstr());
+  });
+  if (Next == DAG.SUnits.end())
+    return {};
+
+  SmallPtrSet<const SUnit *, 32> Predecessors;
+  SmallVector<const SUnit *, 16> Pending{&*Next};
+  while (!Pending.empty()) {
+    const SUnit *SU = Pending.pop_back_val();
+    if (SU->isScheduled || SU->isBoundaryNode() ||
+        !Predecessors.insert(SU).second)
+      continue;
+    for (const SDep &Dep : SU->Preds)
+      if (!Dep.isWeak())
+        Pending.push_back(Dep.getSUnit());
+  }
+  return Predecessors;
+}
 
 // Used to disable post-RA scheduling with function level granularity.
 class GCNNoopPostScheduleDAG final : public ScheduleDAGInstrs {
@@ -761,7 +800,7 @@ unsigned CandidateHeuristics::getStructuralStallCycles(SchedBoundary &Zone,
     if (GCNHR)
       Stall = std::max(Stall, GCNHR->getHazardWaitStates(MI));
     if (L1HR)
-      Stall = std::max(Stall, L1HR->getHazardWaitStates(MI));
+      Stall = std::max(Stall, L1HR->getCapacityWaitStates(MI));
   }
 
   return Stall;
@@ -1058,10 +1097,15 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   auto HR = std::make_unique<GCNHazardRecognizer>(
       DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
   GCNHazardRecognizer *GCNHRPtr = HR.get();
-  AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = nullptr;
-  if (auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(
-          DAG->MF.getSubtarget<GCNSubtarget>())) {
-    L1HRPtr = L1.get();
+  auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(
+      DAG->MF.getSubtarget<GCNSubtarget>());
+  AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = L1.get();
+  if (usesLDSDMATileCadence(*DAG)) {
+    if (!L1)
+      report_fatal_error("LDS-DMA tile cadence requires amdgpu-l1-hazard");
+    L1->setLdsDmaPacing(LoadGap, LoadsPerTile, TilePeriod);
+  }
+  if (L1) {
     auto Multi = std::make_unique<MultiHazardRecognizer>();
     Multi->AddHazardRecognizer(std::move(HR));
     Multi->AddHazardRecognizer(std::move(L1));
@@ -1087,6 +1131,15 @@ void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   GCNSchedStrategy::schedNode(SU, IsTopNode);
   if (SuppressM0Reschedule)
     SU->hasPhysRegUses = SavedHasPhysRegUses;
+
+  DEBUG_WITH_TYPE("amdgpu-ldsdma-cadence", {
+    const MachineInstr &MI = *SU->getInstr();
+    const MachineBasicBlock *MBB = MI.getParent();
+    if (IsTopNode && MBB->isSuccessor(MBB) &&
+        SIInstrInfo::mayWriteLDSThroughDMA(MI))
+      dbgs() << "LDS-DMA bb." << MBB->getNumber() << " SU(" << SU->NodeNum
+             << ") cycle " << SU->TopReadyCycle << '\n';
+  });
 
   if (IsTopNode && ST.hasGFX950Insts() &&
       SIInstrInfo::isMFMA(*SU->getInstr()) &&
@@ -1185,13 +1238,32 @@ void AMDGPUCoExecSchedStrategy::pickNodeFromQueue(
     }
   }
 
+  bool UseCadence = usesLDSDMATileCadence(*DAG);
+  SmallPtrSet<const SUnit *, 32> Predecessors;
+  if (UseCadence)
+    Predecessors = nextLoadPredecessors(*DAG);
+  auto LoadPriority = [&](const SchedCandidate &Candidate, bool Pending) {
+    if (!UseCadence || !Candidate.SU || Pending || Zone.checkHazard(Candidate.SU))
+      return 0;
+    const MachineInstr &MI = *Candidate.SU->getInstr();
+    if (SIInstrInfo::mayWriteLDSThroughDMA(MI))
+      return 2;
+    return Predecessors.contains(Candidate.SU) ? 1 : 0;
+  };
   auto EvaluateQueue = [&](ReadyQueue &Q, bool FromPending) {
     for (SUnit *SU : Q) {
       SchedCandidate TryCand(ZonePolicy);
       initCandidate(TryCand, SU, Zone.isTop(), RPTracker, SRI, SGPRPressure,
                     VGPRPressure, AGPRPressure, IsBottomUp);
       SchedBoundary *ZoneArg = Cand.AtTop == TryCand.AtTop ? &Zone : nullptr;
-      tryCandidateCoexec(Cand, TryCand, ZoneArg);
+      int TryLoad = LoadPriority(TryCand, FromPending);
+      int CandLoad = LoadPriority(Cand, PickedPending);
+      if (TryLoad != CandLoad) {
+        if (TryLoad > CandLoad)
+          TryCand.Reason = NodeOrder;
+      } else {
+        tryCandidateCoexec(Cand, TryCand, ZoneArg);
+      }
       if (TryCand.Reason != NoCand) {
         if (TryCand.ResDelta == SchedResourceDelta())
           TryCand.initResourceDelta(Zone.DAG, SchedModel);

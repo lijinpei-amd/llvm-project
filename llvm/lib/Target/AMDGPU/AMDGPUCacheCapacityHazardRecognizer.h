@@ -45,6 +45,14 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
   unsigned MinBytes;
   unsigned LdsDmaMinBytes;
   unsigned CurrentCycle = 0;
+  // Pacing tracks scheduler time independently of simulated cache drains.
+  unsigned SchedulerCycle = 0;
+  unsigned LdsDmaSpacing = 0;
+  unsigned LdsDmaLoadsPerTile = 0;
+  unsigned LdsDmaTilePeriod = 0;
+  unsigned LdsDmaTileStart = 0;
+  unsigned LdsDmaLoadsIssued = 0;
+  unsigned NextLdsDmaCycle = 0;
   struct IssueEntry {
     unsigned ScaledBytes;
     unsigned Cycle;
@@ -84,11 +92,13 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
 
   bool canWaitLessThanInstr(unsigned InstrCount, int Stalls) const;
 
-  void issueBytes(unsigned Bytes);
+  unsigned issueBytes(unsigned Bytes, bool FillCache);
 
+  void advanceCacheCycle();
   void waitLessThanInstr(unsigned InstrCount);
 
   unsigned getEffectiveCacheBytes(const MachineInstr *MI) const;
+  unsigned getLdsDmaSpacingWait(const MachineInstr &MI) const;
 
   HazardType getHazardType(MachineInstr *MI, int Stalls);
 
@@ -98,6 +108,9 @@ public:
                                 unsigned MinBytes = 0,
                                 unsigned LdsDmaMinBytes = 12);
 
+  void setLdsDmaPacing(unsigned Spacing, unsigned LoadsPerTile,
+                       unsigned TilePeriod);
+
   void Reset() override;
 
   void EmitInstruction(SUnit *) override;
@@ -106,7 +119,7 @@ public:
 
   HazardType getHazardType(SUnit *SU, int Stalls) override;
 
-  unsigned getHazardWaitStates(MachineInstr *MI) const;
+  unsigned getCapacityWaitStates(MachineInstr *MI) const;
 
   void AdvanceCycle() override;
 
