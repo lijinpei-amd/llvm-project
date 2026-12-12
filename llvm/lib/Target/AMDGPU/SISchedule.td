@@ -315,6 +315,20 @@ def : InstRW<[Write8PassMAI,   MIMFMARead], (instregex "^V_SMFMAC_.32_32X32X")>;
 let SchedModel = SIDPGFX950FullSpeedModel in {
 defm : SICommonWriteRes;
 
+def HWVMEMLoadIssue : ProcResource<1> {
+  let BufferSize = 0;
+}
+def WriteVMEMLoad : SchedWriteRes<[HWVMEM, HWVMEMLoadIssue]> {
+  let Latency = 80;
+  let ReleaseAtCycles = [1, 16];
+  let RetireOOO = 1;
+}
+def : InstRW<[WriteVMEMLoad, WriteLDS],
+             (instregex "^GLOBAL_LOAD_(LDS_|ASYNC_TO_LDS_)")>;
+def : InstRW<[WriteVMEMLoad],
+             (sub (instregex "^T?BUFFER_LOAD_", "^GLOBAL_LOAD_"),
+                  (instregex "^GLOBAL_LOAD_(LDS_|ASYNC_TO_LDS_)"))>;
+
 def : HWVALUWriteRes<WriteFloatFMA,    1>;
 def : HWVALUWriteRes<WriteDouble,      1>;
 def : HWVALUWriteRes<WriteDoubleAdd,   1>;
