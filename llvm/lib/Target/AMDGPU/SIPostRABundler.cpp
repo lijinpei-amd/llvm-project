@@ -47,6 +47,7 @@ public:
   bool run(MachineFunction &MF);
 
 private:
+  const GCNSubtarget *ST;
   const SIRegisterInfo *TRI;
 
   SmallSet<Register, 16> Defs;
@@ -121,12 +122,22 @@ static bool hasSameMemFormat(const MachineInstr &A, const MachineInstr &B) {
 }
 
 bool SIPostRABundler::isBundleCandidate(const MachineInstr &MI) const {
-  return isMemoryInst(MI) && MI.mayLoadOrStore() && !MI.isBundled();
+  if (!isMemoryInst(MI) || !MI.mayLoadOrStore() || MI.isBundled())
+    return false;
+
+  if (ST->getCPU() == "gfx950") {
+    StringRef Name = ST->getInstrInfo()->getName(MI.getOpcode());
+    if (Name.starts_with("BUFFER_LOAD_") || Name.starts_with("TBUFFER_LOAD_") ||
+        Name.starts_with("GLOBAL_LOAD_"))
+      return false;
+  }
+
+  return true;
 }
 
 bool SIPostRABundler::canBundle(const MachineInstr &MI,
                                 const MachineInstr &NextMI) const {
-  return isMemoryInst(MI) && MI.mayLoadOrStore() && !NextMI.isBundled() &&
+  return isBundleCandidate(NextMI) &&
          NextMI.mayLoad() == MI.mayLoad() &&
          NextMI.mayStore() == MI.mayStore() && hasSameMemFormat(MI, NextMI) &&
          !isDependentLoad(NextMI);
@@ -146,7 +157,8 @@ PreservedAnalyses SIPostRABundlerPass::run(MachineFunction &MF,
 
 bool SIPostRABundler::run(MachineFunction &MF) {
 
-  TRI = MF.getSubtarget<GCNSubtarget>().getRegisterInfo();
+  ST = &MF.getSubtarget<GCNSubtarget>();
+  TRI = ST->getRegisterInfo();
   BitVector BundleUsedRegUnits(TRI->getNumRegUnits());
   BitVector KillUsedRegUnits(TRI->getNumRegUnits());
 
