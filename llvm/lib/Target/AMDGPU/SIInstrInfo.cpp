@@ -11839,6 +11839,13 @@ unsigned SIInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
   return SchedModel.computeInstrLatency(&MI);
 }
 
+unsigned SIInstrInfo::getSchedExitLatency(const MachineInstr &MI,
+                                          unsigned Latency) const {
+  if (mayWriteLDSThroughDMA(MI))
+    return std::max(Latency, ST.getCLOpts().lds_dma_exit_latency);
+  return Latency;
+}
+
 unsigned SIInstrInfo::getBlockingCycles(const MachineInstr &MI) const {
   if (!ST.hasGFX1250VALUBlockingCycles())
     return 0;

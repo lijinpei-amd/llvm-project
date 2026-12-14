@@ -1914,6 +1914,9 @@ public:
                            const MachineInstr &MI,
                            unsigned *PredCost = nullptr) const override;
 
+  unsigned getSchedExitLatency(const MachineInstr &MI,
+                               unsigned Latency) const override;
+
   unsigned getBlockingCycles(const MachineInstr &MI) const;
 
   /// GFX1250 blocking-cycles table lookup with no occupancy subtarget gate.

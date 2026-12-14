@@ -349,6 +349,10 @@ defm : BoolField<"amdgpu-anti-hints", "true",
 defm : BoolField<"amdgpu-print-rp-downward", "false",
   "Use GCNDownwardRPTracker for GCNRegPressurePrinter pass">;
 
+// SIInstrInfo.cpp
+defm : ValueField<"amdgpu-lds-dma-exit-latency", "unsigned", "0",
+  "Minimum latency for artificial LDS DMA edges to the scheduler region exit">;
+
 // GCNSchedStrategy.cpp
 defm : BoolField<"amdgpu-avgpr-banking", "true",
   "Distribute AVGPR pressure across the ArchVGPR and AGPR banks instead of charging all of it to ArchVGPR">;

@@ -1962,6 +1962,12 @@ public:
                                    const MachineInstr &MI,
                                    unsigned *PredCost = nullptr) const;
 
+  /// Adjust the latency of the artificial edge to the scheduling region exit.
+  virtual unsigned getSchedExitLatency(const MachineInstr &MI,
+                                       unsigned Latency) const {
+    return Latency;
+  }
+
   virtual unsigned getPredicationCost(const MachineInstr &MI) const;
 
   virtual unsigned getInstrLatency(const InstrItineraryData *ItinData,

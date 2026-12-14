@@ -909,7 +909,7 @@ void ScheduleDAGDependencyBuilder::updateSequencingStore(
 }
 
 void ScheduleDAGDependencyBuilder::buildDeps() {
-  const TargetSubtargetInfo &ST = DAG.MF.getSubtarget();
+  const TargetInstrInfo *TII = DAG.MF.getSubtarget().getInstrInfo();
 
   // We build scheduling units by walking a block's instruction list
   // from bottom to top.
@@ -1006,7 +1006,7 @@ void ScheduleDAGDependencyBuilder::buildDeps() {
     // check currently relies on being called before adding chain deps.
     if (SU->NumSuccs == 0 && SU->Latency > 1 && (HasVRegDef || MI.mayLoad())) {
       SDep Dep(SU, SDep::Artificial);
-      Dep.setLatency(SU->Latency - 1);
+      Dep.setLatency(TII->getSchedExitLatency(MI, SU->Latency - 1));
       DAG.ExitSU.addPred(Dep);
     }
 
@@ -1014,7 +1014,6 @@ void ScheduleDAGDependencyBuilder::buildDeps() {
     // isLoadFromStackSLot are not usable after stack slots are lowered to
     // actual addresses).
 
-    const TargetInstrInfo *TII = ST.getInstrInfo();
     // This is a barrier event that acts as a pivotal node in the DAG.
     if (TII->isGlobalMemoryObject(&MI)) {
 
