@@ -11841,9 +11841,17 @@ unsigned SIInstrInfo::getInstrLatency(const InstrItineraryData *ItinData,
 
 unsigned SIInstrInfo::getSchedExitLatency(const MachineInstr &MI,
                                           unsigned Latency) const {
-  if (mayWriteLDSThroughDMA(MI))
-    return std::max(Latency, ST.getCLOpts().lds_dma_exit_latency);
-  return Latency;
+  if (!mayWriteLDSThroughDMA(MI))
+    return Latency;
+
+  const Function &F = MI.getMF()->getFunction();
+  Attribute ExitLatency = F.getFnAttribute("amdgpu-lds-dma-exit-latency");
+  unsigned Minimum = ST.getCLOpts().lds_dma_exit_latency;
+  unsigned FunctionMinimum;
+  if (ExitLatency.isValid() &&
+      !ExitLatency.getValueAsString().getAsInteger(10, FunctionMinimum))
+    Minimum = std::max(Minimum, FunctionMinimum);
+  return std::max(Latency, Minimum);
 }
 
 unsigned SIInstrInfo::getBlockingCycles(const MachineInstr &MI) const {
