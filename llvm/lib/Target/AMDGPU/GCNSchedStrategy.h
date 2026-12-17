@@ -81,6 +81,9 @@ protected:
   bool tryPendingCandidate(SchedCandidate &Cand, SchedCandidate &TryCand,
                            SchedBoundary *Zone) const;
 
+  bool tryMaxILPCandidate(SchedCandidate &Cand, SchedCandidate &TryCand,
+                          SchedBoundary *Zone) const;
+
   void printCandidateDecision(const SchedCandidate &Current,
                               const SchedCandidate &Preferred);
 
@@ -223,6 +226,15 @@ protected:
 
 public:
   GCNMaxILPSchedStrategy(const MachineSchedContext *C);
+};
+
+class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
+protected:
+  bool tryCandidate(SchedCandidate &Cand, SchedCandidate &TryCand,
+                    SchedBoundary *Zone) const override;
+
+public:
+  GCNPlumbSchedStrategy(const MachineSchedContext *C);
 };
 
 /// The goal of this scheduling strategy is to maximize memory clause for a

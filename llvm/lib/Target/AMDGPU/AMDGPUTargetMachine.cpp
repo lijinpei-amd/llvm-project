@@ -608,6 +608,14 @@ createGCNMaxILPMachineScheduler(MachineSchedContext *C) {
 }
 
 static ScheduleDAGInstrs *
+createGCNPlumbMachineScheduler(MachineSchedContext *C) {
+  auto *DAG =
+      new GCNScheduleDAGMILive(C, std::make_unique<GCNPlumbSchedStrategy>(C));
+  DAG->addMutation(createIGroupLPDAGMutation(AMDGPU::SchedulingPhase::Initial));
+  return DAG;
+}
+
+static ScheduleDAGInstrs *
 createGCNMaxMemoryClauseMachineScheduler(MachineSchedContext *C) {
   const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
   ScheduleDAGMILive *DAG = new GCNScheduleDAGMILive(
@@ -664,6 +672,10 @@ GCNMaxOccupancySchedRegistry("gcn-max-occupancy",
 static MachineSchedRegistry
     GCNMaxILPSchedRegistry("gcn-max-ilp", "Run GCN scheduler to maximize ilp",
                            createGCNMaxILPMachineScheduler);
+
+static MachineSchedRegistry
+    GCNPlumbSchedRegistry("gcn-plumb", "Run GCN Plumb scheduler",
+                          createGCNPlumbMachineScheduler);
 
 static MachineSchedRegistry GCNMaxMemoryClauseSchedRegistry(
     "gcn-max-memory-clause", "Run GCN scheduler to maximize memory clause",
@@ -1241,6 +1253,9 @@ GCNTargetMachine::createMachineScheduler(MachineSchedContext *C) const {
 
   if (SchedStrategy == "max-ilp")
     return createGCNMaxILPMachineScheduler(C);
+
+  if (SchedStrategy == "plumb")
+    return createGCNPlumbMachineScheduler(C);
 
   if (SchedStrategy == "max-memory-clause")
     return createGCNMaxMemoryClauseMachineScheduler(C);
