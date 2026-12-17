@@ -67,6 +67,11 @@ static cl::opt<bool> EnableWMMAVnopHoisting(
     "amdgpu-wmma-vnop-hoisting", cl::init(true), cl::Hidden,
     cl::desc("Hoist WMMA hazard V_NOPs from loops to preheaders"));
 
+static cl::opt<unsigned> DSReadIssueGap(
+    "amdgpu-ds-read-issue-gap", cl::init(4), cl::Hidden,
+    cl::desc("Minimum scheduler cycles between consecutive DS reads on "
+             "gfx950 (0 or 1 disables)."));
+
 //===----------------------------------------------------------------------===//
 // Hazard Recognizer Implementation
 //===----------------------------------------------------------------------===//
@@ -124,9 +129,11 @@ void GCNHazardRecognizer::schedulerReset() {
   });
   CurrentCoExecStage = std::nullopt;
   CoExecWindowStartCycle = 0;
+  ReserveLastCoExecCycle = false;
   CyclesUntilTRANS = 0;
   CyclesUntilVALU = 0;
   CyclesUntilM0LdsDma = 0;
+  CyclesUntilDSRead = 0;
   ActiveCoExecInfo = AMDGPU::CoExecInfo();
   CoExecWindowLog.fill('.');
 }
@@ -196,6 +203,8 @@ void GCNHazardRecognizer::schedulerAdvanceCycle() {
     --CyclesUntilVALU;
   if (CyclesUntilM0LdsDma > 0)
     --CyclesUntilM0LdsDma;
+  if (CyclesUntilDSRead > 0)
+    --CyclesUntilDSRead;
 
   // Advance WMMA co-execution window.
   if (CurrentCoExecStage.has_value()) {
@@ -207,6 +216,7 @@ void GCNHazardRecognizer::schedulerAdvanceCycle() {
         dumpCoExecWindow();
       });
       CurrentCoExecStage = std::nullopt;
+      ReserveLastCoExecCycle = false;
     } else {
       CurrentCoExecStage = Stage;
     }
@@ -253,6 +263,8 @@ void GCNHazardRecognizer::updateWMMAWindowState(const MachineInstr &MI) {
   // Start a new co-execution window.
   ActiveCoExecInfo = AMDGPU::getCoExecInfo(MI, TII);
   CurrentCoExecStage = 0;
+  ReserveLastCoExecCycle =
+      ReserveShadowMFMAs && ReserveShadowMFMAs->contains(&MI);
   CoExecWindowLog.fill('.');
 
   LLVM_DEBUG(dbgs() << "  WMMA window started: " << ActiveCoExecInfo.Pattern
@@ -323,6 +335,24 @@ GCNHazardRecognizer::checkM0LdsDmaHazard(const MachineInstr &MI) const {
   return CyclesUntilM0LdsDma;
 }
 
+static bool isDSRead(const MachineInstr &MI) {
+  return SIInstrInfo::isDS(MI) && MI.mayLoad() && !MI.mayStore();
+}
+
+void GCNHazardRecognizer::updateDSReadState(const MachineInstr &MI) {
+  if (!hasCoExecWindowModel() || !ST.hasGFX950Insts() || DSReadIssueGap <= 1)
+    return;
+  if (!isDSRead(MI))
+    return;
+  CyclesUntilDSRead = DSReadIssueGap;
+}
+
+unsigned GCNHazardRecognizer::checkDSReadHazard(const MachineInstr &MI) const {
+  if (!CyclesUntilDSRead || !isDSRead(MI))
+    return 0;
+  return CyclesUntilDSRead;
+}
+
 AMDGPU::CoExecMaskT
 GCNHazardRecognizer::getCoExecMaskForMI(const MachineInstr &MI,
                                         const SIInstrInfo &TII) {
@@ -370,6 +400,21 @@ GCNHazardRecognizer::checkWMMACoexecSlot(const MachineInstr &MI) const {
   unsigned Stage = *CurrentCoExecStage;
   AMDGPU::CoExecMaskT InstMask = getCoExecMaskForMI(MI, TII);
   unsigned StallCycles = ActiveCoExecInfo.getStallCycles(InstMask, Stage);
+
+  if (ReserveLastCoExecCycle && InstMask != AMDGPU::CoExecMask::WMMA) {
+    unsigned NextStage = Stage + StallCycles;
+    unsigned NextWMMAStall =
+        ActiveCoExecInfo.getStallCycles(AMDGPU::CoExecMask::WMMA, NextStage);
+    if (NextWMMAStall > 0) {
+      unsigned Need = 1;
+      if (ReserveShadowBufLoadMode >= 1 && SIInstrInfo::isBUF(MI) &&
+          MI.mayLoad() &&
+          (ReserveShadowBufLoadMode == 2 || !SIInstrInfo::isLDSDMA(MI)))
+        Need = 2;
+      if (Need > NextWMMAStall - 1)
+        return ActiveCoExecInfo.getStallCycles(AMDGPU::CoExecMask::WMMA, Stage);
+    }
+  }
 
   // No stall required if the instruction can co-execute at the current stage.
   if (StallCycles == 0)
@@ -458,6 +503,7 @@ void GCNHazardRecognizer::schedulerEmitInstruction(MachineInstr *MI) {
   updateTRANSState(*MI);
   updateMultiCycleVALUState(*MI);
   updateM0LdsDmaState(*MI);
+  updateDSReadState(*MI);
 }
 
 void GCNHazardRecognizer::EmitInstruction(SUnit *SU) {
@@ -584,6 +630,8 @@ GCNHazardRecognizer::getHazardType(SUnit *SU, int Stalls) {
     if (checkMultiCycleVALUHazard(*MI) > 0)
       return Hazard;
     if (checkM0LdsDmaHazard(*MI) > 0)
+      return Hazard;
+    if (checkDSReadHazard(*MI) > 0)
       return Hazard;
     // The remaining checks are all defined by register dependences.
     if (!hasPhysRegs())
@@ -746,6 +794,7 @@ unsigned GCNHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
     W = std::max(W, checkMultiCycleVALUHazard(*MI));
     W = std::max(W, checkMultiShadowHazard(*MI));
     W = std::max(W, checkM0LdsDmaHazard(*MI));
+    W = std::max(W, checkDSReadHazard(*MI));
     // The remaining checks are all defined by register dependences.
     if (!hasPhysRegs())
       return W;

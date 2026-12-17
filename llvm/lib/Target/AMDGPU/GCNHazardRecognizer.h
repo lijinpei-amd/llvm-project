@@ -101,6 +101,10 @@ private:
   /// Cycle when the current WMMA window started.
   unsigned CoExecWindowStartCycle = 0;
 
+  bool ReserveLastCoExecCycle = false;
+  const DenseSet<const MachineInstr *> *ReserveShadowMFMAs = nullptr;
+  unsigned ReserveShadowBufLoadMode = 0;
+
   /// Tracks cycles until TRANS can be issued again (back-to-back TRANS hazard).
   unsigned CyclesUntilTRANS = 0;
 
@@ -109,6 +113,8 @@ private:
 
   /// Tracks cycles until an LDS-DMA can read $m0 after a scalar write to $m0.
   unsigned CyclesUntilM0LdsDma = 0;
+
+  unsigned CyclesUntilDSRead = 0;
 
   /// Debug: log of what was scheduled at each stage of the co-exec window.
   /// '.' = not yet reached, '-' = stall, else CoExecMask short char.
@@ -135,6 +141,8 @@ private:
   /// Check GFX9 ReadM0LdsDmaHazard in scheduler mode.
   unsigned checkM0LdsDmaHazard(const MachineInstr &MI) const;
 
+  unsigned checkDSReadHazard(const MachineInstr &MI) const;
+
   /// Check if we have both a TRANS and WMMA window active. If so, for VALU
   /// instructions, return the number of stall cycles until one shadow clears.
   unsigned checkMultiShadowHazard(const MachineInstr &MI) const;
@@ -150,6 +158,8 @@ private:
 
   /// Update GFX9 $m0 -> LDS-DMA wait state when an instruction is emitted.
   void updateM0LdsDmaState(const MachineInstr &MI);
+
+  void updateDSReadState(const MachineInstr &MI);
 
   /// Scheduler-mode part of EmitInstruction().
   void schedulerEmitInstruction(MachineInstr *MI);
@@ -328,6 +338,26 @@ public:
 
   /// Returns true if currently inside an active WMMA/MFMA co-execution window.
   bool inCoExecWindow() const { return CurrentCoExecStage.has_value(); }
+
+  void setReserveShadowMFMAs(const DenseSet<const MachineInstr *> *MFMAs,
+                             unsigned BufLoadMode) {
+    ReserveShadowMFMAs = MFMAs;
+    ReserveShadowBufLoadMode = BufLoadMode;
+  }
+
+  unsigned getRemainingCoExecWMMAStall() const {
+    if (!CurrentCoExecStage.has_value())
+      return 0;
+    return ActiveCoExecInfo.getStallCycles(AMDGPU::CoExecMask::WMMA,
+                                           *CurrentCoExecStage);
+  }
+
+  unsigned getRemainingCoExecWindow() const {
+    if (!CurrentCoExecStage.has_value() ||
+        *CurrentCoExecStage >= ActiveCoExecInfo.TotalWindow)
+      return 0;
+    return ActiveCoExecInfo.TotalWindow - *CurrentCoExecStage;
+  }
 
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,

@@ -239,6 +239,9 @@ protected:
 
   AMDGPU::CarriedLatency RegionCarriedLatency = AMDGPU::CarriedLatency::Off;
   DenseMap<MachineInstr *, unsigned> CarriedLatencies;
+  DenseSet<const MachineInstr *> ReserveWaitcntMFMAs;
+
+  void computeReserveWaitcntMFMAs();
 
   /// Walk over the region and collect characteristics for the various
   /// heuristics.
@@ -275,6 +278,11 @@ public:
   }
 
   bool inCoExecWindow() const;
+  unsigned getRemainingCoExecWMMAStall() const;
+  unsigned getRemainingCoExecWindow() const;
+  const DenseSet<const MachineInstr *> &getReserveWaitcntMFMAs() const {
+    return ReserveWaitcntMFMAs;
+  }
 
   /// Update the state to reflect that \p SU is going to be scheduled.
   void updateForScheduling(SUnit *SU);

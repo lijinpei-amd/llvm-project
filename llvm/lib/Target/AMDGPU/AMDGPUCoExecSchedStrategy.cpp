@@ -38,6 +38,25 @@ static cl::opt<CarriedLatency> BlockCarriedLatency(
             CarriedLatency::All, "all",
             "Pad latency for any SU with an incoming ds_load dependency.")));
 
+static cl::opt<unsigned> CloseShadowAfterBufferLoad(
+    "amdgpu-coexec-close-shadow-after-buffer-load", cl::Hidden, cl::init(0),
+    cl::desc("After issuing a buffer load in CoExec scheduler, bump cycles to "
+             "close the remaining MFMA shadow (0=off, 1=all buffer loads to "
+             "next WMMA, 2=non-LDS buffer loads to next WMMA, 3=all buffer "
+             "loads to end of TotalWindow)."));
+
+static cl::opt<unsigned> PreserveMFMABLoadOrder(
+    "amdgpu-coexec-preserve-mfma-bload-order", cl::Hidden, cl::init(0),
+    cl::desc("Add zero-latency artificial DAG edges to preserve IR order of "
+             "MFMAs and non-LDS buffer loads in CoExec scheduler (0=off, "
+             "1=all regions, 2=loop blocks only)."));
+
+static cl::opt<unsigned> ReserveWaitcntShadow(
+    "amdgpu-coexec-reserve-waitcnt-shadow", cl::Hidden, cl::init(0),
+    cl::desc("Reserve 1 cycle in the previous MFMA shadow before MFMAs needing "
+             "s_waitcnt vmcnt (0=off, 1=non-LDS buffer loads need 2 cycles, "
+             "2=all buffer loads need 2 cycles, 3=all non-WMMA need 1 cycle)."));
+
 // Default VGPR threshold percent for coexec scheduler.
 static constexpr unsigned DefaultCoExecVGPRThresholdPercent = 100;
 
@@ -51,6 +70,49 @@ public:
 
   // Do nothing.
   void schedule() override {}
+};
+
+class PreserveMFMABLoadOrderMutation final : public ScheduleDAGMutation {
+  const MachineLoopInfo *MLI;
+  bool LoopsOnly;
+
+public:
+  PreserveMFMABLoadOrderMutation(const MachineLoopInfo *MLI, bool LoopsOnly)
+      : MLI(MLI), LoopsOnly(LoopsOnly) {}
+
+  void apply(ScheduleDAGInstrs *DAG) override {
+    if (DAG->SUnits.empty())
+      return;
+    if (LoopsOnly) {
+      MachineBasicBlock *MBB = DAG->begin()->getParent();
+      if (!MLI || !MLI->getLoopFor(MBB))
+        return;
+    }
+    const SIInstrInfo *SII = static_cast<const SIInstrInfo *>(DAG->TII);
+    SUnit *PrevMFMA = nullptr;
+    SUnit *PrevBLoad = nullptr;
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr *MI = SU.getInstr();
+      if (!MI)
+        continue;
+      if (SII->isMFMA(*MI)) {
+        if (PrevMFMA) {
+          SDep Dep(PrevMFMA, SDep::Artificial);
+          Dep.setLatency(0);
+          DAG->addEdge(&SU, Dep);
+        }
+        PrevMFMA = &SU;
+      } else if (SIInstrInfo::isBUF(*MI) && MI->mayLoad() &&
+                 !SIInstrInfo::isLDSDMA(*MI)) {
+        if (PrevBLoad) {
+          SDep Dep(PrevBLoad, SDep::Artificial);
+          Dep.setLatency(0);
+          DAG->addEdge(&SU, Dep);
+        }
+        PrevBLoad = &SU;
+      }
+    }
+  }
 };
 
 } // namespace
@@ -631,6 +693,14 @@ bool CandidateHeuristics::inCoExecWindow() const {
   return GCNHR && GCNHR->inCoExecWindow();
 }
 
+unsigned CandidateHeuristics::getRemainingCoExecWMMAStall() const {
+  return GCNHR ? GCNHR->getRemainingCoExecWMMAStall() : 0;
+}
+
+unsigned CandidateHeuristics::getRemainingCoExecWindow() const {
+  return GCNHR ? GCNHR->getRemainingCoExecWindow() : 0;
+}
+
 void CandidateHeuristics::initialize(ScheduleDAGMI *SchedDAG,
                                      const TargetSchedModel *TargetSchedModel,
                                      const TargetRegisterInfo *TRI,
@@ -741,6 +811,107 @@ unsigned CandidateHeuristics::getCarriedLatency(SUnit *SU) {
   return CarriedLatency;
 }
 
+void CandidateHeuristics::computeReserveWaitcntMFMAs() {
+  ReserveWaitcntMFMAs.clear();
+  if (!ReserveWaitcntShadow || DAG->SUnits.empty())
+    return;
+
+  const MachineRegisterInfo &MRI = DAG->MRI;
+  const LiveIntervals *LIS = DAG->getLIS();
+  if (!LIS)
+    return;
+
+  MachineBasicBlock *MBB = DAG->begin()->getParent();
+  auto isBLoad = [](const MachineInstr &MI) {
+    return SIInstrInfo::isBUF(MI) && MI.mayLoad() && !SIInstrInfo::isLDSDMA(MI);
+  };
+
+  bool HasWaited = false;
+  std::pair<unsigned, SlotIndex> MaxWaited;
+  SmallPtrSet<const MachineInstr *, 32> WaitedPredLoads;
+  const MachineInstr *PrevMFMA = nullptr;
+
+  for (const SUnit &SU : DAG->SUnits) {
+    const MachineInstr *MI = SU.getInstr();
+    if (!MI || !SII->isMFMA(*MI))
+      continue;
+
+    SlotIndex MFMAIdx = LIS->getInstructionIndex(*MI);
+    bool NeedsWait = false;
+    bool UpdateMax = false;
+    std::pair<unsigned, SlotIndex> BestKey;
+
+    for (const MachineOperand &Op : MI->uses()) {
+      if (!Op.isReg() || !Op.getReg().isVirtual())
+        continue;
+      Register Reg = Op.getReg();
+      const MachineInstr *EarlierSameBB = nullptr;
+      SlotIndex EarlierIdx;
+      const MachineInstr *LaterSameBB = nullptr;
+      SlotIndex LaterIdx;
+      const MachineInstr *OtherBBDef = nullptr;
+
+      for (const MachineInstr &Def : MRI.def_instructions(Reg)) {
+        const MachineInstr *Cand = &Def;
+        if (Cand->isCopy() && Cand->getOperand(1).isReg() &&
+            Cand->getOperand(1).getReg().isVirtual()) {
+          if (const MachineInstr *Orig =
+                  MRI.getUniqueVRegDef(Cand->getOperand(1).getReg()))
+            Cand = Orig;
+        }
+        if (!isBLoad(*Cand))
+          continue;
+        if (Cand->getParent() == MBB) {
+          SlotIndex DIdx = LIS->getInstructionIndex(*Cand);
+          if (SlotIndex::isEarlierInstr(DIdx, MFMAIdx)) {
+            if (!EarlierSameBB || SlotIndex::isEarlierInstr(EarlierIdx, DIdx)) {
+              EarlierSameBB = Cand;
+              EarlierIdx = DIdx;
+            }
+          } else {
+            if (!LaterSameBB || SlotIndex::isEarlierInstr(LaterIdx, DIdx)) {
+              LaterSameBB = Cand;
+              LaterIdx = DIdx;
+            }
+          }
+        } else {
+          OtherBBDef = Cand;
+        }
+      }
+
+      if (EarlierSameBB || LaterSameBB) {
+        unsigned Epoch = EarlierSameBB ? 2 : 1;
+        SlotIndex DIdx = EarlierSameBB ? EarlierIdx : LaterIdx;
+        std::pair<unsigned, SlotIndex> Key{Epoch, DIdx};
+        if (!HasWaited || Key > MaxWaited) {
+          NeedsWait = true;
+          if (!UpdateMax || Key > BestKey) {
+            BestKey = Key;
+            UpdateMax = true;
+          }
+        }
+      } else if (OtherBBDef && !WaitedPredLoads.contains(OtherBBDef)) {
+        NeedsWait = true;
+        WaitedPredLoads.insert(OtherBBDef);
+      }
+    }
+
+    if (NeedsWait) {
+      if (UpdateMax) {
+        HasWaited = true;
+        MaxWaited = BestKey;
+      }
+      if (PrevMFMA)
+        ReserveWaitcntMFMAs.insert(PrevMFMA);
+    }
+    PrevMFMA = MI;
+  }
+
+  LLVM_DEBUG(if (!ReserveWaitcntMFMAs.empty()) dbgs()
+             << "CoExec ReserveWaitcntMFMAs: " << ReserveWaitcntMFMAs.size()
+             << " MFMAs in BB" << MBB->getNumber() << "\n");
+}
+
 void CandidateHeuristics::collectRegionSummary() {
   CarriedLatencies.clear();
   RegionCarriedLatency = CarriedLatency::Off;
@@ -818,6 +989,8 @@ void CandidateHeuristics::collectRegionSummary() {
 
   for (auto &HWUI : HWUInfo)
     HWUI.finalizeCycles();
+
+  computeReserveWaitcntMFMAs();
 
   LLVM_DEBUG(dumpRegionSummary());
 }
@@ -1208,6 +1381,11 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   auto HR = std::make_unique<GCNHazardRecognizer>(
       DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
   GCNHazardRecognizer *GCNHRPtr = HR.get();
+  if (ReserveWaitcntShadow) {
+    unsigned BufLoadMode = ReserveWaitcntShadow == 3 ? 0 : ReserveWaitcntShadow;
+    GCNHRPtr->setReserveShadowMFMAs(&Heurs.getReserveWaitcntMFMAs(),
+                                    BufLoadMode);
+  }
   AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = nullptr;
   if (auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(
           DAG->MF.getSubtarget<GCNSubtarget>())) {
@@ -1248,6 +1426,22 @@ void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
                               AMDGPU::OpName::scale_src0)) {
     Top.bumpCycle(Top.getCurrCycle() + 1);
     Top.releasePending();
+  }
+
+  if (IsTopNode && CloseShadowAfterBufferLoad && ST.hasGFX950Insts()) {
+    const MachineInstr &MI = *SU->getInstr();
+    bool IsBufLoad = SIInstrInfo::isBUF(MI) && MI.mayLoad() &&
+                     (CloseShadowAfterBufferLoad != 2 ||
+                      !SIInstrInfo::isLDSDMA(MI));
+    if (IsBufLoad) {
+      unsigned Rem = CloseShadowAfterBufferLoad == 3
+                         ? Heurs.getRemainingCoExecWindow()
+                         : Heurs.getRemainingCoExecWMMAStall();
+      if (Rem) {
+        Top.bumpCycle(Top.getCurrCycle() + Rem);
+        Top.releasePending();
+      }
+    }
   }
 }
 
@@ -1508,6 +1702,9 @@ llvm::createGCNCoExecMachineScheduler(MachineSchedContext *C) {
       C, std::make_unique<AMDGPUCoExecSchedStrategy>(C));
   DAG->addMutation(createIGroupLPDAGMutation(AMDGPU::SchedulingPhase::Initial));
   DAG->addMutation(createAMDGPUBarrierLatencyDAGMutation(C->MF));
+  if (PreserveMFMABLoadOrder)
+    DAG->addMutation(std::make_unique<PreserveMFMABLoadOrderMutation>(
+        C->MLI, PreserveMFMABLoadOrder == 2));
   return DAG;
 }
 

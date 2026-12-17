@@ -81,6 +81,12 @@ static cl::opt<unsigned>
                      cl::desc("Minimum per-thread effective bytes charged per "
                               "LDS-DMA load."));
 
+static cl::opt<bool> L1FillOnFirstLoad(
+    "amdgpu-l1-fill-on-first-load", cl::init(false),
+    cl::desc("After the first L1-consuming load in a region issues, assume "
+             "remaining L1 capacity is 0 so subsequent loads wait "
+             "needed-space/speed."));
+
 std::unique_ptr<CacheCapacityHazardRecognizer>
 createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
   if (!L1Hazard)
@@ -88,7 +94,8 @@ createCacheCapacityHazardRecognizer(const GCNSubtarget &ST) {
   return std::make_unique<CacheCapacityHazardRecognizer>(
       L1Bytes,
       BytesPerCycle{L1Speed.getValue().first, L1Speed.getValue().second},
-      L1Latency, getIsaVersion(ST.getCPU()), L1MinBytes, L1LDSDMAMinBytes);
+      L1Latency, getIsaVersion(ST.getCPU()), L1MinBytes, L1LDSDMAMinBytes,
+      L1FillOnFirstLoad);
 }
 
 /// Cap on the user-controlled L1 latency. The internal IssueHistory ring
@@ -150,9 +157,11 @@ unsigned CacheCapacityHazardRecognizer::getEffectiveCacheBytes(
 
 CacheCapacityHazardRecognizer::CacheCapacityHazardRecognizer(
     unsigned CapacityBytes, BytesPerCycle DrainRate, unsigned LatencyIn,
-    AMDGPU::IsaVersion IsaVer, unsigned MinBytes, unsigned LdsDmaMinBytes)
+    AMDGPU::IsaVersion IsaVer, unsigned MinBytes, unsigned LdsDmaMinBytes,
+    bool FillOnFirstLoad)
     : IsaVer(IsaVer), Latency(std::min(LatencyIn, MaxLatencyClamp)),
-      MinBytes(MinBytes), LdsDmaMinBytes(LdsDmaMinBytes) {
+      MinBytes(MinBytes), LdsDmaMinBytes(LdsDmaMinBytes),
+      FillOnFirstLoad(FillOnFirstLoad) {
   if (LatencyIn > MaxLatencyClamp)
     LLVM_DEBUG(dbgs() << "L1Hazard: clamping latency from " << LatencyIn
                       << " to " << MaxLatencyClamp << "\n");
@@ -175,6 +184,7 @@ CacheCapacityHazardRecognizer::CacheCapacityHazardRecognizer(
 
 void CacheCapacityHazardRecognizer::Reset() {
   ScaledUsedBytes = 0;
+  HasIssuedLoad = false;
   CurrentCycle = 0;
   IssueHead = IssueTail = 0;
 }
@@ -185,7 +195,7 @@ void CacheCapacityHazardRecognizer::waitLessThanInstr(unsigned InstrCount) {
   }
 }
 
-void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes) {
+void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes, bool FillCache) {
   if (Bytes == 0) {
     return;
   }
@@ -203,8 +213,10 @@ void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes) {
   while (ScaledUsedBytes + ScaledBytes > ScaledCapacityBytes) {
     AdvanceCycle();
   }
-  ScaledUsedBytes += ScaledBytes;
-  IssueHistory[IssueHead] = {ScaledBytes, CurrentCycle};
+  unsigned ReservedBytes =
+      FillCache ? ScaledCapacityBytes - ScaledUsedBytes : ScaledBytes;
+  ScaledUsedBytes += ReservedBytes;
+  IssueHistory[IssueHead] = {ReservedBytes, CurrentCycle};
   IssueHead += 1;
   if (IssueHead == IssueHistory.size())
     IssueHead = 0;
@@ -306,7 +318,13 @@ void CacheCapacityHazardRecognizer::EmitInstruction(MachineInstr *MI) {
       waitLessThanInstr(*VMCNT);
     return;
   }
-  return issueBytes(getEffectiveCacheBytes(MI));
+  unsigned Bytes = getEffectiveCacheBytes(MI);
+  if (Bytes == 0)
+    return;
+  bool FillCache = FillOnFirstLoad && !HasIssuedLoad && MI->mayLoad();
+  if (MI->mayLoad())
+    HasIssuedLoad = true;
+  issueBytes(Bytes, FillCache);
 }
 
 void CacheCapacityHazardRecognizer::drainOneCycle(
