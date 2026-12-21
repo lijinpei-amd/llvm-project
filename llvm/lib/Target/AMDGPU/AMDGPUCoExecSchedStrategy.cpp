@@ -17,6 +17,7 @@
 #include "AMDGPUIGroupLP.h"
 #include "GCNHazardRecognizer.h"
 #include "llvm/CodeGen/MultiHazardRecognizer.h"
+#include "llvm/Support/AtomicOrdering.h"
 #include "llvm/Support/Debug.h"
 
 using namespace llvm;
@@ -60,6 +61,10 @@ static cl::opt<unsigned> ReserveWaitcntShadow(
 static cl::opt<bool> CoExecDSReadBurst(
     "amdgpu-coexec-ds-read-burst", cl::Hidden, cl::init(false),
     cl::desc("Gate two groups of 32 DS_READ_B128s in gfx950 loop headers."));
+
+static cl::opt<unsigned> DSReadBarrierLatency(
+    "amdgpu-coexec-ds-read-barrier-latency", cl::Hidden, cl::init(0),
+    cl::desc("Minimum cycle distance from LDS reads to the slot-reuse wait"));
 
 // Default VGPR threshold percent for coexec scheduler.
 static constexpr unsigned DefaultCoExecVGPRThresholdPercent = 100;
@@ -227,6 +232,54 @@ public:
           DAG->addEdge(&SU, Dep);
         }
         PrevBLoad = &SU;
+      }
+    }
+  }
+};
+
+class DSReadBarrierLatencyMutation final : public ScheduleDAGMutation {
+  const MachineLoopInfo *MLI;
+
+public:
+  explicit DSReadBarrierLatencyMutation(const MachineLoopInfo *MLI) : MLI(MLI) {}
+
+  void apply(ScheduleDAGInstrs *DAG) override {
+    if (!MLI || DAG->SUnits.empty() ||
+        !MLI->isLoopHeader(DAG->begin()->getParent()) ||
+        !DAG->MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
+      return;
+
+    SmallVector<SUnit *, 16> Reads;
+    SUnit *ReleaseFence = nullptr;
+    bool WaitsForAsyncCopies = false;
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr &MI = *SU.getInstr();
+      if (MI.getOpcode() == AMDGPU::WAIT_ASYNCMARK) {
+        WaitsForAsyncCopies = true;
+      } else if (MI.getOpcode() == AMDGPU::ATOMIC_FENCE &&
+                 MI.getOperand(0).getImm() ==
+                     static_cast<int64_t>(AtomicOrdering::Release)) {
+        ReleaseFence = &SU;
+      } else if (MI.getOpcode() == AMDGPU::S_BARRIER) {
+        if (ReleaseFence && !WaitsForAsyncCopies && !Reads.empty() &&
+            Reads.back()->NodeNum < ReleaseFence->NodeNum) {
+          for (SUnit *Read : Reads) {
+            SDep Dep(Read, SDep::Barrier);
+            Dep.setLatency(DSReadBarrierLatency);
+            DAG->addEdge(ReleaseFence, Dep);
+          }
+          DEBUG_WITH_TYPE("coexec-ds-read-barrier",
+                          dbgs() << "Slot-reuse release fence SU("
+                                 << ReleaseFence->NodeNum
+                                 << "): " << Reads.size()
+                                 << " LDS-read predecessors with latency "
+                                 << DSReadBarrierLatency << '\n');
+        }
+        Reads.clear();
+        ReleaseFence = nullptr;
+        WaitsForAsyncCopies = false;
+      } else if (SIInstrInfo::isDS(MI) && MI.mayLoad()) {
+        Reads.push_back(&SU);
       }
     }
   }
@@ -1547,6 +1600,26 @@ void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   if (SuppressM0Reschedule)
     SU->hasPhysRegUses = SavedHasPhysRegUses;
 
+  DEBUG_WITH_TYPE("coexec-ds-read-barrier", {
+    if (DSReadBarrierLatency &&
+        SU->getInstr()->getOpcode() == AMDGPU::ATOMIC_FENCE) {
+      std::optional<unsigned> LastReadCycle;
+      for (const SDep &Pred : SU->Preds) {
+        const SUnit *Read = Pred.getSUnit();
+        if (Pred.isBarrier() && Pred.getLatency() == DSReadBarrierLatency &&
+            Read->isInstr() && SIInstrInfo::isDS(*Read->getInstr()) &&
+            Read->getInstr()->mayLoad())
+          LastReadCycle =
+              std::max(LastReadCycle.value_or(0), Read->TopReadyCycle);
+      }
+      if (LastReadCycle)
+        dbgs() << "Slot-reuse release fence SU(" << SU->NodeNum
+               << ") issued at " << SU->TopReadyCycle << ", last LDS read at "
+               << *LastReadCycle << ", gap "
+               << SU->TopReadyCycle - *LastReadCycle << " cycles\n";
+    }
+  });
+
   // gfx950 V_MFMA_SCALE_* instructions issue as two consecutive quad-cycle
   // micro-ops (V_MFMA_LD_SCALE_B32 + XDL2x). Advance one additional cycle
   // after the normal issue bump so the co-execution window, L1 cache drain,
@@ -1837,6 +1910,8 @@ llvm::createGCNCoExecMachineScheduler(MachineSchedContext *C) {
       C, std::make_unique<AMDGPUCoExecSchedStrategy>(C));
   DAG->addMutation(createIGroupLPDAGMutation(AMDGPU::SchedulingPhase::Initial));
   DAG->addMutation(createAMDGPUBarrierLatencyDAGMutation(C->MF));
+  if (DSReadBarrierLatency)
+    DAG->addMutation(std::make_unique<DSReadBarrierLatencyMutation>(C->MLI));
   if (PreserveMFMABLoadOrder)
     DAG->addMutation(std::make_unique<PreserveMFMABLoadOrderMutation>(
         C->MLI, PreserveMFMABLoadOrder == 2));
