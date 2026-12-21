@@ -182,6 +182,8 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   case V_MFMA_F32_16X16X128_F8F6F4_f6_f6_gfx940_vcd:
   case V_MFMA_F32_16X16X32_BF16_e64:
   case V_MFMA_F32_16X16X32_BF16_vgprcd_e64:
+  case V_MFMA_F32_16X16X32_BF16_mac_e64:
+  case V_MFMA_F32_16X16X32_BF16_mac_vgprcd_e64:
   case V_MFMA_F32_16X16X32_BF16_gfx940_acd:
   case V_MFMA_F32_16X16X32_BF16_gfx940_vcd:
   case V_MFMA_I32_16X16X64_I8_e64:
@@ -190,6 +192,8 @@ llvm::AMDGPU::CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode) {
   case V_MFMA_I32_16X16X64_I8_gfx940_vcd:
   case V_MFMA_F32_16X16X32_F16_e64:
   case V_MFMA_F32_16X16X32_F16_vgprcd_e64:
+  case V_MFMA_F32_16X16X32_F16_mac_e64:
+  case V_MFMA_F32_16X16X32_F16_mac_vgprcd_e64:
   case V_MFMA_F32_16X16X32_F16_gfx940_acd:
   case V_MFMA_F32_16X16X32_F16_gfx940_vcd:
   case V_MFMA_SCALE_F32_16X16X128_F8F6F4_f4_f4_e64:

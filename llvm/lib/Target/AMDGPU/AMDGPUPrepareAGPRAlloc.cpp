@@ -21,6 +21,7 @@
 #include "SIRegisterInfo.h"
 #include "llvm/CodeGen/LiveIntervals.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
+#include "llvm/Support/CommandLine.h"
 
 using namespace llvm;
 
@@ -28,12 +29,17 @@ using namespace llvm;
 
 namespace {
 
+static cl::opt<bool> TieMFMACD(
+    "amdgpu-tie-mfma-cd", cl::Hidden, cl::init(false),
+    cl::desc("Tie C and D of gfx950 16x16x32 FP16 and BF16 MFMAs"));
+
 class AMDGPUPrepareAGPRAllocImpl {
 private:
   const SIInstrInfo &TII;
   MachineRegisterInfo &MRI;
 
   bool isAV64Imm(const MachineOperand &MO) const;
+  bool tieMFMA(MachineInstr &MI) const;
 
 public:
   AMDGPUPrepareAGPRAllocImpl(const GCNSubtarget &ST, MachineRegisterInfo &MRI)
@@ -85,6 +91,46 @@ bool AMDGPUPrepareAGPRAllocImpl::isAV64Imm(const MachineOperand &MO) const {
   return MO.isImm() && TII.isLegalAV64PseudoImm(MO.getImm());
 }
 
+bool AMDGPUPrepareAGPRAllocImpl::tieMFMA(MachineInstr &MI) const {
+  unsigned TiedOpc;
+  switch (MI.getOpcode()) {
+  case AMDGPU::V_MFMA_F32_16X16X32_BF16_e64:
+    TiedOpc = AMDGPU::V_MFMA_F32_16X16X32_BF16_mac_e64;
+    break;
+  case AMDGPU::V_MFMA_F32_16X16X32_BF16_vgprcd_e64:
+    TiedOpc = AMDGPU::V_MFMA_F32_16X16X32_BF16_mac_vgprcd_e64;
+    break;
+  case AMDGPU::V_MFMA_F32_16X16X32_F16_e64:
+    TiedOpc = AMDGPU::V_MFMA_F32_16X16X32_F16_mac_e64;
+    break;
+  case AMDGPU::V_MFMA_F32_16X16X32_F16_vgprcd_e64:
+    TiedOpc = AMDGPU::V_MFMA_F32_16X16X32_F16_mac_vgprcd_e64;
+    break;
+  default:
+    return false;
+  }
+
+  const unsigned DstIdx =
+      AMDGPU::getNamedOperandIdx(TiedOpc, AMDGPU::OpName::vdst);
+  const unsigned SrcIdx =
+      AMDGPU::getNamedOperandIdx(TiedOpc, AMDGPU::OpName::src2);
+  const MachineOperand &Dst = MI.getOperand(DstIdx);
+  const MachineOperand &Src = MI.getOperand(SrcIdx);
+  if (!Dst.isReg() || !Src.isReg() || !Dst.getReg().isVirtual() ||
+      !Src.getReg().isVirtual() || Dst.getSubReg() || Src.getSubReg() ||
+      Dst.isTied() || Src.isTied())
+    return false;
+
+  const auto &TRI = TII.getRegisterInfo();
+  if (!TRI.getCommonSubClass(MRI.getRegClass(Dst.getReg()),
+                             MRI.getRegClass(Src.getReg())))
+    return false;
+
+  MI.setDesc(TII.get(TiedOpc));
+  MI.tieOperands(DstIdx, SrcIdx);
+  return true;
+}
+
 bool AMDGPUPrepareAGPRAllocImpl::run(MachineFunction &MF) {
   if (MRI.isReserved(AMDGPU::AGPR0))
     return false;
@@ -95,6 +141,11 @@ bool AMDGPUPrepareAGPRAllocImpl::run(MachineFunction &MF) {
   bool Changed = false;
   for (MachineBasicBlock &MBB : MF) {
     for (MachineInstr &MI : MBB) {
+      if (TieMFMACD && tieMFMA(MI)) {
+        Changed = true;
+        continue;
+      }
+
       if ((MI.getOpcode() == AMDGPU::V_MOV_B32_e32 &&
            TII.isInlineConstant(MI, 1)) ||
           (MI.getOpcode() == AMDGPU::V_ACCVGPR_WRITE_B32_e64 &&
