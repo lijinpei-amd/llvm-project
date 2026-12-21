@@ -46,6 +46,10 @@ static cl::opt<unsigned> CloseShadowAfterBufferLoad(
              "next WMMA, 2=non-LDS buffer loads to next WMMA, 3=all buffer "
              "loads to end of TotalWindow)."));
 
+static cl::opt<bool> CloseShadowAfterSBarrier(
+    "amdgpu-coexec-close-shadow-after-s-barrier", cl::Hidden, cl::init(false),
+    cl::desc("End the current MFMA co-execution window after S_BARRIER"));
+
 static cl::opt<unsigned> PreserveMFMABLoadOrder(
     "amdgpu-coexec-preserve-mfma-bload-order", cl::Hidden, cl::init(0),
     cl::desc("Add zero-latency artificial DAG edges to preserve IR order of "
@@ -1632,19 +1636,36 @@ void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
     Top.releasePending();
   }
 
-  if (IsTopNode && CloseShadowAfterBufferLoad && ST.hasGFX950Insts()) {
+  if (IsTopNode && ST.hasGFX950Insts() &&
+      (CloseShadowAfterBufferLoad || CloseShadowAfterSBarrier)) {
     const MachineInstr &MI = *SU->getInstr();
-    bool IsBufLoad = SIInstrInfo::isBUF(MI) && MI.mayLoad() &&
-                     (CloseShadowAfterBufferLoad != 2 ||
-                      !SIInstrInfo::isLDSDMA(MI));
-    if (IsBufLoad) {
-      unsigned Rem = CloseShadowAfterBufferLoad == 3
-                         ? Heurs.getRemainingCoExecWindow()
-                         : Heurs.getRemainingCoExecWMMAStall();
-      if (Rem) {
-        Top.bumpCycle(Top.getCurrCycle() + Rem);
-        Top.releasePending();
-      }
+    const bool CloseForLoad = CloseShadowAfterBufferLoad &&
+                              SIInstrInfo::isBUF(MI) && MI.mayLoad() &&
+                              (CloseShadowAfterBufferLoad != 2 ||
+                               !SIInstrInfo::isLDSDMA(MI));
+    const bool CloseForBarrier =
+        CloseShadowAfterSBarrier && MI.getOpcode() == AMDGPU::S_BARRIER;
+    const bool CloseWindow =
+        CloseForBarrier || (CloseForLoad && CloseShadowAfterBufferLoad == 3);
+    unsigned Remaining = 0;
+    if (CloseWindow)
+      Remaining = Heurs.getRemainingCoExecWindow();
+    else if (CloseForLoad)
+      Remaining = Heurs.getRemainingCoExecWMMAStall();
+    if (Remaining) {
+      const unsigned EndCycle = Top.getCurrCycle() + Remaining;
+      DEBUG_WITH_TYPE("coexec-close-shadow", {
+        if (Context->MLI &&
+            Context->MLI->isLoopHeader(MI.getParent()))
+          dbgs() << (CloseForBarrier ? "S_BARRIER" : "Buffer load")
+                 << " SU(" << SU->NodeNum << ") at " << SU->TopReadyCycle
+                 << " advances current cycle from " << Top.getCurrCycle()
+                 << " to " << EndCycle << '\n';
+      });
+      Top.bumpCycle(EndCycle);
+      Top.releasePending();
+      assert((!CloseWindow || !Heurs.inCoExecWindow()) &&
+             "expected MFMA co-execution window to expire");
     }
   }
 }
