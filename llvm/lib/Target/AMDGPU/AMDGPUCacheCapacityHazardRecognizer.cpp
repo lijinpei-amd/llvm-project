@@ -81,6 +81,23 @@ static cl::opt<unsigned>
                      cl::desc("Minimum per-thread effective bytes charged per "
                               "LDS-DMA load."));
 
+static cl::opt<unsigned> L1BufferLoadBurstSize(
+    "amdgpu-l1-buffer-load-burst-size", cl::Hidden, cl::init(0),
+    cl::desc("Number of buffer loads per burst in a CoExec loop header"));
+
+static cl::opt<unsigned> L1LoopEntryDelay(
+    "amdgpu-l1-loop-entry-delay", cl::Hidden, cl::init(0),
+    cl::desc("Earliest cycle of the first paced buffer load in a loop header"));
+
+static cl::opt<unsigned> L1BufferLoadIssueGap(
+    "amdgpu-l1-buffer-load-issue-gap", cl::Hidden, cl::init(0),
+    cl::desc("Minimum cycles between buffer loads within a burst"));
+
+static cl::opt<unsigned> L1BufferLoadBurstGap(
+    "amdgpu-l1-buffer-load-burst-gap", cl::Hidden, cl::init(0),
+    cl::desc("Minimum cycles from the last buffer load of one burst to the "
+             "first buffer load of the next burst"));
+
 static cl::opt<bool> L1FillOnFirstLoad(
     "amdgpu-l1-fill-on-first-load", cl::init(false),
     cl::desc("After the first L1-consuming load in a region issues, assume "
@@ -187,6 +204,31 @@ void CacheCapacityHazardRecognizer::Reset() {
   HasIssuedLoad = false;
   CurrentCycle = 0;
   IssueHead = IssueTail = 0;
+  BufferLoadsInBurst = 0;
+  NextBufferLoadCycle = PaceBufferLoads ? L1LoopEntryDelay.getValue() : 0;
+}
+
+void CacheCapacityHazardRecognizer::enableBufferLoadPacing() {
+  PaceBufferLoads = L1BufferLoadBurstSize != 0;
+  if (PaceBufferLoads) {
+    NextBufferLoadCycle = L1LoopEntryDelay;
+    MaxLookAhead = std::max(
+        {MaxLookAhead, L1LoopEntryDelay.getValue(),
+         L1BufferLoadIssueGap.getValue(), L1BufferLoadBurstGap.getValue()});
+  }
+}
+
+bool CacheCapacityHazardRecognizer::isPacedBufferLoad(
+    const MachineInstr &MI) const {
+  return PaceBufferLoads && SIInstrInfo::isBUF(MI) && MI.mayLoad() &&
+         (!MI.mayStore() || SIInstrInfo::mayWriteLDSThroughDMA(MI));
+}
+
+unsigned CacheCapacityHazardRecognizer::getBufferLoadWaitStates(
+    const MachineInstr &MI) const {
+  if (CurrentCycle >= NextBufferLoadCycle || !isPacedBufferLoad(MI))
+    return 0;
+  return NextBufferLoadCycle - CurrentCycle;
 }
 
 void CacheCapacityHazardRecognizer::waitLessThanInstr(unsigned InstrCount) {
@@ -256,6 +298,8 @@ CacheCapacityHazardRecognizer::getHazardType(MachineInstr *MI, int Stalls) {
     return !VMCNT || canWaitLessThanInstr(*VMCNT, Stalls) ? NoHazard
                                                           : NoopHazard;
   }
+  if (static_cast<unsigned>(Stalls) < getBufferLoadWaitStates(*MI))
+    return NoopHazard;
   unsigned CacheBytes = getEffectiveCacheBytes(MI);
   return canIssueBytes(CacheBytes, Stalls) ? NoHazard : NoopHazard;
 }
@@ -286,13 +330,14 @@ CacheCapacityHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
     }
     return Wait;
   }
+  unsigned BufferLoadWait = getBufferLoadWaitStates(*MI);
   unsigned Bytes = getEffectiveCacheBytes(MI);
   if (Bytes == 0)
-    return 0;
+    return BufferLoadWait;
   unsigned ScaledBytes =
       std::min(Bytes * BytesScaleFactor, ScaledCapacityBytes);
   if (ScaledUsedBytes + ScaledBytes <= ScaledCapacityBytes)
-    return 0;
+    return BufferLoadWait;
   unsigned SimHead = IssueHead, SimTail = IssueTail;
   unsigned SimUsed = ScaledUsedBytes;
   unsigned SimCycle = CurrentCycle;
@@ -304,7 +349,7 @@ CacheCapacityHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
     ++SimCycle;
     ++Wait;
   }
-  return Wait;
+  return std::max(Wait, BufferLoadWait);
 }
 
 void CacheCapacityHazardRecognizer::EmitInstruction(SUnit *SU) {
@@ -318,13 +363,27 @@ void CacheCapacityHazardRecognizer::EmitInstruction(MachineInstr *MI) {
       waitLessThanInstr(*VMCNT);
     return;
   }
+  for (unsigned Wait = getBufferLoadWaitStates(*MI); Wait != 0; --Wait)
+    AdvanceCycle();
   unsigned Bytes = getEffectiveCacheBytes(MI);
-  if (Bytes == 0)
-    return;
-  bool FillCache = FillOnFirstLoad && !HasIssuedLoad && MI->mayLoad();
-  if (MI->mayLoad())
-    HasIssuedLoad = true;
-  issueBytes(Bytes, FillCache);
+  if (Bytes != 0) {
+    bool FillCache = FillOnFirstLoad && !HasIssuedLoad && MI->mayLoad();
+    if (MI->mayLoad())
+      HasIssuedLoad = true;
+    issueBytes(Bytes, FillCache);
+  }
+  if (isPacedBufferLoad(*MI)) {
+    ++BufferLoadsInBurst;
+    unsigned Gap = L1BufferLoadIssueGap;
+    if (BufferLoadsInBurst == L1BufferLoadBurstSize) {
+      BufferLoadsInBurst = 0;
+      Gap = L1BufferLoadBurstGap;
+    }
+    NextBufferLoadCycle = CurrentCycle + Gap;
+    LLVM_DEBUG(dbgs() << "L1 buffer-load pacing: issued at " << CurrentCycle
+                      << ", next eligible at " << NextBufferLoadCycle << ": "
+                      << *MI);
+  }
 }
 
 void CacheCapacityHazardRecognizer::drainOneCycle(

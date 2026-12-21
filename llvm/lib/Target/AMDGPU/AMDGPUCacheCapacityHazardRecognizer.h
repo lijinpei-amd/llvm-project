@@ -46,6 +46,9 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
   bool FillOnFirstLoad;
   bool HasIssuedLoad = false;
   unsigned CurrentCycle = 0;
+  unsigned BufferLoadsInBurst = 0;
+  unsigned NextBufferLoadCycle = 0;
+  bool PaceBufferLoads = false;
   struct IssueEntry {
     unsigned ScaledBytes;
     unsigned Cycle;
@@ -90,6 +93,8 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
   void waitLessThanInstr(unsigned InstrCount);
 
   unsigned getEffectiveCacheBytes(const MachineInstr *MI) const;
+  bool isPacedBufferLoad(const MachineInstr &MI) const;
+  unsigned getBufferLoadWaitStates(const MachineInstr &MI) const;
 
   HazardType getHazardType(MachineInstr *MI, int Stalls);
 
@@ -101,6 +106,7 @@ public:
                                 bool FillOnFirstLoad = false);
 
   void Reset() override;
+  void enableBufferLoadPacing();
 
   void EmitInstruction(SUnit *) override;
 

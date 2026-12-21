@@ -1389,6 +1389,9 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = nullptr;
   if (auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(
           DAG->MF.getSubtarget<GCNSubtarget>())) {
+    if (Context->MLI && !DAG->SUnits.empty() &&
+        Context->MLI->isLoopHeader(DAG->begin()->getParent()))
+      L1->enableBufferLoadPacing();
     L1HRPtr = L1.get();
     auto Multi = std::make_unique<MultiHazardRecognizer>();
     Multi->AddHazardRecognizer(std::move(HR));
