@@ -57,10 +57,127 @@ static cl::opt<unsigned> ReserveWaitcntShadow(
              "s_waitcnt vmcnt (0=off, 1=non-LDS buffer loads need 2 cycles, "
              "2=all buffer loads need 2 cycles, 3=all non-WMMA need 1 cycle)."));
 
+static cl::opt<bool> CoExecDSReadBurst(
+    "amdgpu-coexec-ds-read-burst", cl::Hidden, cl::init(false),
+    cl::desc("Gate two groups of 32 DS_READ_B128s in gfx950 loop headers."));
+
 // Default VGPR threshold percent for coexec scheduler.
 static constexpr unsigned DefaultCoExecVGPRThresholdPercent = 100;
 
 namespace {
+
+class DSReadBurstHazardRecognizer final : public ScheduleHazardRecognizer {
+  static constexpr unsigned ReadsPerBurst = 32;
+  static constexpr unsigned FirstMFMAGate = 64;
+  static constexpr unsigned SecondMFMAGate = 192;
+  static constexpr unsigned GapCycles = 16;
+
+  unsigned SecondBurstStart;
+  unsigned MFMAsIssued = 0;
+  unsigned ReadsIssued = 0;
+  unsigned Cycle = 0;
+  unsigned NextBurstCycle = 0;
+
+  bool isCountBlocked(const SUnit &SU) const {
+    if (SU.NodeNum < SecondBurstStart)
+      return MFMAsIssued < FirstMFMAGate;
+    return ReadsIssued < ReadsPerBurst || MFMAsIssued < SecondMFMAGate;
+  }
+
+  bool isBlocked(const SUnit &SU, unsigned IssueCycle) const {
+    return isRead(SU) &&
+           (isCountBlocked(SU) ||
+            (SU.NodeNum >= SecondBurstStart && IssueCycle < NextBurstCycle));
+  }
+
+  bool canReachGate(ArrayRef<SUnit> Units, bool AllowFirstBurst,
+                    unsigned RequiredMFMAs) const {
+    SmallVector<int, 0> Reachable(Units.size(), -1);
+    auto Visit = [&](auto &&Visit, const SUnit &SU) -> bool {
+      if (SU.isBoundaryNode())
+        return true;
+      int &Result = Reachable[SU.NodeNum];
+      if (Result != -1)
+        return Result != 0;
+      if (isRead(SU) && (!AllowFirstBurst || SU.NodeNum >= SecondBurstStart)) {
+        Result = 0;
+        return false;
+      }
+      Result = llvm::all_of(SU.Preds, [&](const SDep &Dep) {
+        return Dep.isWeak() || Visit(Visit, *Dep.getSUnit());
+      });
+      return Result != 0;
+    };
+
+    unsigned ReachableMFMAs = 0;
+    unsigned ReachableReads = 0;
+    for (const SUnit &SU : Units) {
+      if (!SU.isInstr())
+        continue;
+      if (SIInstrInfo::isMFMA(*SU.getInstr()) && Visit(Visit, SU))
+        ++ReachableMFMAs;
+      if (isRead(SU) && Visit(Visit, SU))
+        ++ReachableReads;
+    }
+    return ReachableMFMAs >= RequiredMFMAs &&
+           (!AllowFirstBurst || ReachableReads == ReadsPerBurst);
+  }
+
+public:
+  explicit DSReadBurstHazardRecognizer(unsigned SecondBurstStart)
+      : SecondBurstStart(SecondBurstStart) {
+    MaxLookAhead = GapCycles;
+  }
+
+  static bool isRead(const SUnit &SU) {
+    return SU.isInstr() && SU.getInstr()->getOpcode() == AMDGPU::DS_READ_B128_gfx9;
+  }
+
+  static std::unique_ptr<DSReadBurstHazardRecognizer>
+  create(ArrayRef<SUnit> Units) {
+    SmallVector<unsigned, 2 * ReadsPerBurst> Reads;
+    for (const SUnit &SU : Units) {
+      if (!SU.isInstr() || !SIInstrInfo::isDS(*SU.getInstr()) ||
+          !SU.getInstr()->mayLoad())
+        continue;
+      if (!isRead(SU))
+        return nullptr;
+      Reads.push_back(SU.NodeNum);
+    }
+    if (Reads.size() != 2 * ReadsPerBurst)
+      return nullptr;
+    auto Burst =
+        std::make_unique<DSReadBurstHazardRecognizer>(Reads[ReadsPerBurst]);
+    if (!Burst->canReachGate(Units, false, FirstMFMAGate) ||
+        !Burst->canReachGate(Units, true, SecondMFMAGate))
+      report_fatal_error("CoExec DS read burst has unreachable MFMA gates");
+    return Burst;
+  }
+
+  HazardType getHazardType(SUnit *SU, int Stalls) override {
+    return isBlocked(*SU, Cycle + std::max(0, Stalls)) ? Hazard : NoHazard;
+  }
+
+  bool ShouldPreferAnother(SUnit *SU) const override {
+    return isBlocked(*SU, Cycle);
+  }
+
+  void EmitInstruction(SUnit *SU) override {
+    if (SIInstrInfo::isMFMA(*SU->getInstr())) {
+      ++MFMAsIssued;
+    } else if (isRead(*SU)) {
+      assert(!isBlocked(*SU, Cycle) && "issued a gated DS read");
+      if (++ReadsIssued == ReadsPerBurst)
+        NextBurstCycle = Cycle + GapCycles;
+      DEBUG_WITH_TYPE("coexec-ds-read-burst",
+                      dbgs() << "DS read " << ReadsIssued << " after "
+                             << MFMAsIssued << " MFMAs at cycle " << Cycle
+                             << ": " << *SU->getInstr());
+    }
+  }
+
+  void AdvanceCycle() override { ++Cycle; }
+};
 
 // Used to disable post-RA scheduling with function level granularity.
 class GCNNoopPostScheduleDAG final : public ScheduleDAGInstrs {
@@ -1390,16 +1507,23 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
     GCNHRPtr->setReserveShadowMFMAs(&Heurs.getReserveWaitcntMFMAs(),
                                     BufLoadMode);
   }
-  AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = nullptr;
-  if (auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(
-          DAG->MF.getSubtarget<GCNSubtarget>())) {
-    if (Context->MLI && !DAG->SUnits.empty() &&
-        Context->MLI->isLoopHeader(DAG->begin()->getParent()))
-      L1->enableBufferLoadPacing();
-    L1HRPtr = L1.get();
+  const GCNSubtarget &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  const bool IsLoopHeader = Context->MLI && !DAG->SUnits.empty() &&
+                            Context->MLI->isLoopHeader(DAG->begin()->getParent());
+  auto L1 = AMDGPU::createCacheCapacityHazardRecognizer(ST);
+  auto DSReadBurst = CoExecDSReadBurst && ST.hasGFX950Insts() && IsLoopHeader
+                         ? DSReadBurstHazardRecognizer::create(DAG->SUnits)
+                         : nullptr;
+  AMDGPU::CacheCapacityHazardRecognizer *L1HRPtr = L1.get();
+  if (L1 && IsLoopHeader)
+    L1->enableBufferLoadPacing();
+  if (L1 || DSReadBurst) {
     auto Multi = std::make_unique<MultiHazardRecognizer>();
     Multi->AddHazardRecognizer(std::move(HR));
-    Multi->AddHazardRecognizer(std::move(L1));
+    if (L1)
+      Multi->AddHazardRecognizer(std::move(L1));
+    if (DSReadBurst)
+      Multi->AddHazardRecognizer(std::move(DSReadBurst));
     Top.HazardRec = std::move(Multi);
   } else {
     Top.HazardRec = std::move(HR);
@@ -1542,6 +1666,10 @@ void AMDGPUCoExecSchedStrategy::pickNodeFromQueue(
 
   auto EvaluateQueue = [&](ReadyQueue &Q, bool FromPending) {
     for (SUnit *SU : Q) {
+      if (CoExecDSReadBurst && FromPending &&
+          DSReadBurstHazardRecognizer::isRead(*SU) &&
+          Zone.HazardRec->ShouldPreferAnother(SU))
+        continue;
       SchedCandidate TryCand(ZonePolicy);
       initCandidate(TryCand, SU, Zone.isTop(), RPTracker, SRI, SGPRPressure,
                     VGPRPressure, AGPRPressure, IsBottomUp);
