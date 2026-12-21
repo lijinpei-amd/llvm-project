@@ -153,6 +153,10 @@ public:
   getLargestLegalSuperClass(const TargetRegisterClass *RC,
                             const MachineFunction &MF) const override;
 
+  ArrayRef<MCPhysReg>
+  getRawAllocationOrder(const TargetRegisterClass &RC, const MachineFunction &MF,
+                        bool Reverse = false) const override;
+
   Register getFrameRegister(const MachineFunction &MF) const override;
 
   bool hasBasePointer(const MachineFunction &MF) const;

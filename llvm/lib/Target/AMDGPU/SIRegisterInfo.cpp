@@ -46,6 +46,10 @@ static cl::opt<unsigned> StressVGPRLimit(
     "amdgpu-stress-vgpr", cl::Hidden, cl::init(0),
     cl::desc("Limit VGPRs to N registers by reserving the rest"));
 
+static cl::opt<bool> AllocateAVInVGPRs(
+    "amdgpu-av-vgpr-only", cl::Hidden, cl::init(false),
+    cl::desc("Allocate mixed AGPR/VGPR classes using only VGPRs"));
+
 static cl::opt<unsigned> StressAGPRLimit(
     "amdgpu-stress-agpr", cl::Hidden, cl::init(0),
     cl::desc("Limit AGPRs to N registers by reserving the rest"));
@@ -545,6 +549,19 @@ Register SIRegisterInfo::getFrameRegister(const MachineFunction &MF) const {
   }
   return TFI->hasFP(MF) ? FuncInfo->getFrameOffsetReg()
                         : FuncInfo->getStackPtrOffsetReg();
+}
+
+ArrayRef<MCPhysReg>
+SIRegisterInfo::getRawAllocationOrder(const TargetRegisterClass &RC,
+                                      const MachineFunction &MF,
+                                      bool Reverse) const {
+  if (!AllocateAVInVGPRs || !isVectorSuperClass(&RC))
+    return AMDGPUGenRegisterInfo::getRawAllocationOrder(RC, MF, Reverse);
+
+  const TargetRegisterClass *VGPRClass =
+      getCommonSubClass(&RC, getEquivalentVGPRClass(&RC));
+  assert(VGPRClass && isVGPRClass(VGPRClass));
+  return VGPRClass->getRegisters();
 }
 
 bool SIRegisterInfo::hasBasePointer(const MachineFunction &MF) const {
