@@ -50,6 +50,12 @@ static cl::opt<bool> CloseShadowAfterSBarrier(
     "amdgpu-coexec-close-shadow-after-s-barrier", cl::Hidden, cl::init(false),
     cl::desc("End the current MFMA co-execution window after S_BARRIER"));
 
+static cl::opt<bool> SuppressM0BiasOutsideShadow(
+    "amdgpu-coexec-suppress-m0-bias-outside-shadow", cl::Hidden,
+    cl::init(false),
+    cl::desc("Suppress the physical-register bias of M0 copies outside "
+             "the MFMA co-execution window"));
+
 static cl::opt<unsigned> PreserveMFMABLoadOrder(
     "amdgpu-coexec-preserve-mfma-bload-order", cl::Hidden, cl::init(0),
     cl::desc("Add zero-latency artificial DAG edges to preserve IR order of "
@@ -1824,13 +1830,10 @@ bool AMDGPUCoExecSchedStrategy::tryCandidateCoexec(SchedCandidate &Cand,
     return true;
   }
 
-  // Bias PhysReg Defs and copies to their uses and defined respectively.
-  // Inside an active co-execution window, do not force `$m0 = COPY` ahead of
-  // ready WMMA/MFMA ops; it can co-execute in the free SALU/CTRL slot of the
-  // next matrix op instead of stealing the next MFMA's issue slot.
-  bool InWindow = Heurs.inCoExecWindow();
-  auto getPhysRegBias = [InWindow](const SUnit *SU, bool IsTop) {
-    if (IsTop && InWindow && isM0DefCopy(*SU->getInstr()))
+  const bool SuppressM0Bias =
+      SuppressM0BiasOutsideShadow || Heurs.inCoExecWindow();
+  auto getPhysRegBias = [SuppressM0Bias](const SUnit *SU, bool IsTop) {
+    if (IsTop && SuppressM0Bias && isM0DefCopy(*SU->getInstr()))
       return 0;
     return biasPhysReg(SU, IsTop);
   };
