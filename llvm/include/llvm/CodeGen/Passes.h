@@ -247,6 +247,8 @@ LLVM_ABI FunctionPass *createBasicRegisterAllocator(RegAllocFilterFunc F);
 ///
 LLVM_ABI FunctionPass *createGreedyRegisterAllocator();
 LLVM_ABI FunctionPass *createGreedyRegisterAllocator(RegAllocFilterFunc F);
+LLVM_ABI FunctionPass *createGreedyRegisterAllocator(
+    RegAllocFilterFunc F, RegAllocRankFunc RegisterRank);
 
 /// PBQPRegisterAllocation Pass - This pass implements the Partitioned Boolean
 /// Quadratic Prograaming (PBQP) based register allocator.

@@ -373,7 +373,44 @@ static FunctionPass *createBasicVGPRRegisterAllocator() {
   return createBasicRegisterAllocator(onlyAllocateVGPRs);
 }
 
+static cl::opt<bool> VectorRegAllocTuplePriority(
+    "amdgpu-regalloc-tuple-priority", cl::Hidden, cl::init(false),
+    cl::desc("Prioritize vector register tuples by alignment, then width"));
+
+static cl::opt<bool> VectorRegAllocMFMAOperandsFirst(
+    "amdgpu-regalloc-mfma-operands-first", cl::Hidden, cl::init(false),
+    cl::desc("Allocate MFMA A/B operands before other vector registers"));
+
+static unsigned getVectorTupleRank(const TargetRegisterInfo &TRI,
+                                   const MachineRegisterInfo &MRI,
+                                   Register Reg) {
+  const auto &SRI = static_cast<const SIRegisterInfo &>(TRI);
+  const TargetRegisterClass *RC = MRI.getRegClass(Reg);
+  return (SRI.getRegClassAlignmentNumBits(RC) << 16) |
+         TRI.getRegSizeInBits(*RC);
+}
+
+static unsigned getMFMAOperandRank(const TargetRegisterInfo &,
+                                   const MachineRegisterInfo &MRI,
+                                   Register Reg) {
+  for (const MachineOperand &Use : MRI.use_nodbg_operands(Reg)) {
+    const MachineInstr &MI = *Use.getParent();
+    if (!SIInstrInfo::isMFMA(MI))
+      continue;
+    const unsigned Opcode = MI.getOpcode();
+    const int Index = Use.getOperandNo();
+    if (Index == AMDGPU::getNamedOperandIdx(Opcode, AMDGPU::OpName::src0) ||
+        Index == AMDGPU::getNamedOperandIdx(Opcode, AMDGPU::OpName::src1))
+      return 1;
+  }
+  return 0;
+}
+
 static FunctionPass *createGreedyVGPRRegisterAllocator() {
+  if (VectorRegAllocMFMAOperandsFirst)
+    return createGreedyRegisterAllocator(onlyAllocateVGPRs, getMFMAOperandRank);
+  if (VectorRegAllocTuplePriority)
+    return createGreedyRegisterAllocator(onlyAllocateVGPRs, getVectorTupleRank);
   return createGreedyRegisterAllocator(onlyAllocateVGPRs);
 }
 

@@ -157,9 +157,11 @@ static RegisterRegAlloc greedyRegAlloc("greedy", "greedy register allocator",
 namespace {
 class RAGreedyLegacy : public MachineFunctionPass {
   RegAllocFilterFunc F;
+  RegAllocRankFunc RegisterRank;
 
 public:
-  RAGreedyLegacy(const RegAllocFilterFunc F = nullptr);
+  RAGreedyLegacy(const RegAllocFilterFunc F = nullptr,
+                 RegAllocRankFunc RegisterRank = nullptr);
 
   static char ID;
   /// Return the pass name.
@@ -181,8 +183,9 @@ public:
 
 } // end anonymous namespace
 
-RAGreedyLegacy::RAGreedyLegacy(const RegAllocFilterFunc F)
-    : MachineFunctionPass(ID), F(std::move(F)) {}
+RAGreedyLegacy::RAGreedyLegacy(const RegAllocFilterFunc F,
+                               RegAllocRankFunc RegisterRank)
+    : MachineFunctionPass(ID), F(std::move(F)), RegisterRank(RegisterRank) {}
 
 struct RAGreedy::RequiredAnalyses {
   VirtRegMap *VRM = nullptr;
@@ -209,8 +212,9 @@ struct RAGreedy::RequiredAnalyses {
   RequiredAnalyses(MachineFunction &MF, MachineFunctionAnalysisManager &MFAM);
 };
 
-RAGreedy::RAGreedy(RequiredAnalyses &Analyses, const RegAllocFilterFunc F)
-    : RegAllocBase(F) {
+RAGreedy::RAGreedy(RequiredAnalyses &Analyses, const RegAllocFilterFunc F,
+                   RegAllocRankFunc RegisterRank)
+    : RegAllocBase(F), RegisterRank(RegisterRank) {
   VRM = Analyses.VRM;
   LIS = Analyses.LIS;
   Matrix = Analyses.LRM;
@@ -298,7 +302,7 @@ RAGreedy::RequiredAnalyses::RequiredAnalyses(Pass &P) {
 
 bool RAGreedyLegacy::runOnMachineFunction(MachineFunction &MF) {
   RAGreedy::RequiredAnalyses Analyses(*this);
-  RAGreedy Impl(Analyses, F);
+  RAGreedy Impl(Analyses, F, RegisterRank);
   return Impl.run(MF);
 }
 
@@ -347,6 +351,12 @@ FunctionPass* llvm::createGreedyRegisterAllocator() {
 
 FunctionPass *llvm::createGreedyRegisterAllocator(RegAllocFilterFunc Ftor) {
   return new RAGreedyLegacy(Ftor);
+}
+
+FunctionPass *
+llvm::createGreedyRegisterAllocator(RegAllocFilterFunc Ftor,
+                                    RegAllocRankFunc RegisterRank) {
+  return new RAGreedyLegacy(Ftor, RegisterRank);
 }
 
 void RAGreedyLegacy::getAnalysisUsage(AnalysisUsage &AU) const {
@@ -430,8 +440,6 @@ void RAGreedy::releaseMemory() {
 void RAGreedy::enqueueImpl(const LiveInterval *LI) { enqueue(Queue, LI); }
 
 void RAGreedy::enqueue(PQueue &CurQueue, const LiveInterval *LI) {
-  // Prioritize live ranges by size, assigning larger ranges first.
-  // The queue holds (size, reg) pairs.
   const Register Reg = LI->reg();
   assert(Reg.isVirtual() && "Can only enqueue virtual registers");
 
@@ -441,11 +449,18 @@ void RAGreedy::enqueue(PQueue &CurQueue, const LiveInterval *LI) {
     ExtraInfo->setStage(Reg, Stage);
   }
 
-  unsigned Ret = PriorityAdvisor->getPriority(*LI);
+  uint64_t Priority = PriorityAdvisor->getPriority(*LI);
+  if (RegisterRank && &CurQueue == &Queue && Stage != RS_Split) {
+    const uint64_t Rank = RegisterRank(*TRI, *MRI, Reg);
+    assert(isUInt<30>(Rank));
+    // Keep the default advisor's assignment-stage and preference bits first.
+    constexpr uint64_t AssignAndPreference = uint64_t{3} << 30;
+    Priority |= (Rank | (Priority & AssignAndPreference)) << 32;
+  }
 
   // The virtual register number is a tie breaker for same-sized ranges.
   // Give lower vreg numbers higher priority to assign them first.
-  CurQueue.push(std::make_pair(Ret, ~Reg.id()));
+  CurQueue.emplace(Priority, ~Reg.id());
 }
 
 unsigned DefaultPriorityAdvisor::getPriority(const LiveInterval &LI) const {

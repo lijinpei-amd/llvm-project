@@ -24,6 +24,10 @@ class MachineRegisterInfo;
 typedef std::function<bool(const TargetRegisterInfo &TRI,
                            const MachineRegisterInfo &MRI, const Register Reg)>
     RegAllocFilterFunc;
+
+using RegAllocRankFunc =
+    unsigned (*)(const TargetRegisterInfo &, const MachineRegisterInfo &,
+                 Register);
 }
 
 #endif // LLVM_CODEGEN_REGALLOCCOMMON_H

@@ -156,7 +156,7 @@ public:
 
 private:
   // Convenient shortcuts.
-  using PQueue = std::priority_queue<std::pair<unsigned, unsigned>>;
+  using PQueue = std::priority_queue<std::pair<uint64_t, unsigned>>;
   using SmallLISet = SmallSetVector<const LiveInterval *, 4>;
 
   // We need to track all tentative recolorings so we can roll back any
@@ -284,9 +284,11 @@ private:
   bool RegClassPriorityTrumpsGlobalness = false;
 
   bool ReverseLocalAssignment = false;
+  RegAllocRankFunc RegisterRank;
 
 public:
-  RAGreedy(RequiredAnalyses &Analyses, const RegAllocFilterFunc F = nullptr);
+  RAGreedy(RequiredAnalyses &Analyses, const RegAllocFilterFunc F = nullptr,
+           RegAllocRankFunc RegisterRank = nullptr);
 
   Spiller &spiller() override { return *SpillerInstance; }
   void enqueueImpl(const LiveInterval *LI) override;
