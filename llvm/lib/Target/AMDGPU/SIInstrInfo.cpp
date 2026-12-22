@@ -13,6 +13,7 @@
 
 #include "SIInstrInfo.h"
 #include "AMDGPU.h"
+#include "AMDGPUCacheCapacityHazardRecognizer.h"
 #include "AMDGPUInstrInfo.h"
 #include "AMDGPULaneMaskUtils.h"
 #include "AMDGPUMachineInstrs.h"
@@ -10997,7 +10998,10 @@ SIInstrInfo::getSerializableTargetIndices() const {
 ScheduleHazardRecognizer *
 SIInstrInfo::CreateTargetPostRAHazardRecognizer(const InstrItineraryData *II,
                                             const ScheduleDAG *DAG) const {
-  return new GCNHazardRecognizer(DAG->MF);
+  std::unique_ptr<ScheduleHazardRecognizer> HazardRec =
+      std::make_unique<GCNHazardRecognizer>(DAG->MF);
+  AMDGPU::addCacheCapacityHazardRecognizer(HazardRec, ST);
+  return HazardRec.release();
 }
 
 /// This is the hazard recognizer used at -O0 by the PostRAHazardRecognizer
@@ -11005,8 +11009,11 @@ SIInstrInfo::CreateTargetPostRAHazardRecognizer(const InstrItineraryData *II,
 ScheduleHazardRecognizer *
 SIInstrInfo::CreateTargetPostRAHazardRecognizer(const MachineFunction &MF,
                                                 MachineLoopInfo *MLI) const {
-  return new GCNHazardRecognizer(
-      MF, GCNHazardRecognizer::OperatingMode::HazardRecognizerMode, MLI);
+  std::unique_ptr<ScheduleHazardRecognizer> HazardRec =
+      std::make_unique<GCNHazardRecognizer>(
+          MF, GCNHazardRecognizer::OperatingMode::HazardRecognizerMode, MLI);
+  AMDGPU::addCacheCapacityHazardRecognizer(HazardRec, ST);
+  return HazardRec.release();
 }
 
 // Called during:

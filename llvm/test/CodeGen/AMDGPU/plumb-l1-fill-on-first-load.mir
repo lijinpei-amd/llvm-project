@@ -1,0 +1,36 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=1 \
+# RUN:   -amdgpu-l1-fill-on-first-load=false -debug-only=machine-scheduler -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=FIRST,NOFILL
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=1 \
+# RUN:   -debug-only=machine-scheduler -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=FIRST,FULL
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=1/2 \
+# RUN:   -debug-only=machine-scheduler -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=FIRST,HALF
+
+# FIRST: Scheduling SU(0) {{.*}}BUFFER_LOAD_DWORD_OFFEN
+# FIRST: Max MOps 1 at cycle 0{{$}}
+# FIRST: Scheduling SU(1) {{.*}}BUFFER_LOAD_DWORD_OFFEN
+# NOFILL: Max MOps 1 at cycle 1{{$}}
+# FULL: Max MOps 1 at cycle 4{{$}}
+# HALF: Max MOps 1 at cycle 8{{$}}
+# FIRST: Scheduling SU(2) {{.*}}BUFFER_LOAD_DWORD_OFFEN
+# NOFILL: Max MOps 1 at cycle 2{{$}}
+# FULL: Max MOps 1 at cycle 8{{$}}
+# HALF: Max MOps 1 at cycle 16{{$}}
+
+---
+name: l1_fill_on_first_load
+body: |
+  bb.0:
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3
+
+    %0:vgpr_32 = BUFFER_LOAD_DWORD_OFFEN $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    %1:vgpr_32 = BUFFER_LOAD_DWORD_OFFEN $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 4, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    %2:vgpr_32 = BUFFER_LOAD_DWORD_OFFEN $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 8, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    S_ENDPGM 0, implicit %0, implicit %1, implicit %2
+...

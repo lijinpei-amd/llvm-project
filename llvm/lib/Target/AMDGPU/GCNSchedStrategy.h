@@ -239,6 +239,7 @@ protected:
 public:
   GCNPlumbSchedStrategy(const MachineSchedContext *C);
 
+  void initialize(ScheduleDAGMI *DAG) override;
   void initPolicy(MachineBasicBlock::iterator Begin,
                   MachineBasicBlock::iterator End,
                   unsigned NumRegionInstrs) override;
@@ -655,6 +656,13 @@ private:
   unsigned SavedVGPRExcessLimit = 0;
   unsigned SavedVGPRCriticalLimit = 0;
   unsigned SavedUnifiedVGPRCriticalLimit = 0;
+};
+
+class GCNPostSchedStrategy final : public PostGenericScheduler {
+public:
+  using PostGenericScheduler::PostGenericScheduler;
+
+  void initialize(ScheduleDAGMI *DAG) override;
 };
 
 class GCNPostScheduleDAGMILive final : public ScheduleDAGMI {

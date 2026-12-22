@@ -1291,7 +1291,7 @@ GCNTargetMachine::createPostMachineScheduler(MachineSchedContext *C) const {
     return createGCNNoopPostMachineScheduler(C);
 
   ScheduleDAGMI *DAG =
-      new GCNPostScheduleDAGMILive(C, std::make_unique<PostGenericScheduler>(C),
+      new GCNPostScheduleDAGMILive(C, std::make_unique<GCNPostSchedStrategy>(C),
                                    /*RemoveKillFlags=*/true);
   DAG->addMutation(createLoadClusterDAGMutation(DAG->TII));
   if (ST.shouldClusterStores())
