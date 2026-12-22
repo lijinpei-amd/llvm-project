@@ -114,6 +114,10 @@ CacheCapacityHazardRecognizer *addCacheCapacityHazardRecognizer(
 static constexpr unsigned MaxLatencyClamp = 10000;
 
 namespace {
+bool isLdsDmaLoad(const MachineInstr &MI) {
+  return MI.mayLoad() && SIInstrInfo::mayWriteLDSThroughDMA(MI);
+}
+
 unsigned getFallbackVMEMBytes(const MachineInstr &MI) {
   if (!MI.mayLoad() && !MI.mayStore())
     return 0;
@@ -196,12 +200,30 @@ void CacheCapacityHazardRecognizer::Reset() {
   ScaledUsedBytes = 0;
   HasIssuedLoad = false;
   CurrentCycle = 0;
+  SchedulerCycle = 0;
+  LdsDmaLoadsInGroup = LdsDmaGroupGapIdx = NextLdsDmaCycle = 0;
   IssueHead = IssueTail = 0;
+}
+
+void CacheCapacityHazardRecognizer::setLdsDmaCadence(
+    unsigned Spacing, unsigned LoadsPerGroup, std::array<unsigned, 2> GroupGaps) {
+  assert(Spacing && LoadsPerGroup && GroupGaps[0] && GroupGaps[1]);
+  LdsDmaSpacing = Spacing;
+  LdsDmaLoadsPerGroup = LoadsPerGroup;
+  LdsDmaGroupGaps = GroupGaps;
+  MaxLookAhead = std::max({MaxLookAhead, Spacing, GroupGaps[0], GroupGaps[1]});
+}
+
+unsigned CacheCapacityHazardRecognizer::getLdsDmaSpacingWait(
+    const MachineInstr &MI) const {
+  if (SchedulerCycle >= NextLdsDmaCycle || !isLdsDmaLoad(MI))
+    return 0;
+  return NextLdsDmaCycle - SchedulerCycle;
 }
 
 void CacheCapacityHazardRecognizer::waitLessThanInstr(unsigned InstrCount) {
   while (historySize() > InstrCount) {
-    AdvanceCycle();
+    advanceCacheCycle();
   }
 }
 
@@ -220,7 +242,7 @@ void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes, bool FillCache) {
     ScaledBytes = ScaledCapacityBytes;
   }
   while (ScaledUsedBytes + ScaledBytes > ScaledCapacityBytes) {
-    AdvanceCycle();
+    advanceCacheCycle();
   }
   unsigned ReservedBytes =
       FillCache ? ScaledCapacityBytes - ScaledUsedBytes : ScaledBytes;
@@ -259,6 +281,8 @@ bool CacheCapacityHazardRecognizer::canIssueBytes(unsigned Bytes,
 ScheduleHazardRecognizer::HazardType
 CacheCapacityHazardRecognizer::getHazardType(MachineInstr *MI, int Stalls) {
   assert(Stalls >= 0 && "Only top-down is implemented");
+  if (unsigned(Stalls) < getLdsDmaSpacingWait(*MI))
+    return NoopHazard;
   if (SIInstrInfo::isWaitcnt(MI->getOpcode())) {
     auto VMCNT = getInstrVMCNT(MI, IsaVer);
     return !VMCNT || canWaitLessThanInstr(*VMCNT, Stalls) ? NoHazard
@@ -275,6 +299,11 @@ CacheCapacityHazardRecognizer::getHazardType(SUnit *SU, int Stalls) {
 
 unsigned
 CacheCapacityHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
+  return std::max(getLdsDmaSpacingWait(*MI), getCapacityWaitStates(MI));
+}
+
+unsigned
+CacheCapacityHazardRecognizer::getCapacityWaitStates(MachineInstr *MI) const {
   if (SIInstrInfo::isWaitcnt(MI->getOpcode())) {
     auto VMCNT = getInstrVMCNT(MI, IsaVer);
     if (!VMCNT || historySize() <= *VMCNT)
@@ -333,6 +362,21 @@ void CacheCapacityHazardRecognizer::EmitInstruction(MachineInstr *MI) {
   if (MI->mayLoad())
     HasIssuedLoad = true;
   issueBytes(Bytes, FillCache);
+
+  if (!LdsDmaSpacing || !isLdsDmaLoad(*MI))
+    return;
+
+  unsigned Gap = LdsDmaSpacing;
+  if (++LdsDmaLoadsInGroup == LdsDmaLoadsPerGroup) {
+    Gap = LdsDmaGroupGaps[LdsDmaGroupGapIdx];
+    LdsDmaGroupGapIdx ^= 1;
+    LdsDmaLoadsInGroup = 0;
+  }
+  NextLdsDmaCycle = SchedulerCycle + Gap;
+  DEBUG_WITH_TYPE("amdgpu-ldsdma-cadence",
+                  dbgs() << "LDS-DMA bb." << MI->getParent()->getNumber()
+                         << " cycle " << SchedulerCycle << " next "
+                         << NextLdsDmaCycle << " " << *MI);
 }
 
 void CacheCapacityHazardRecognizer::drainOneCycle(
@@ -376,6 +420,11 @@ void CacheCapacityHazardRecognizer::simulateAdvanceCycles(
 }
 
 void CacheCapacityHazardRecognizer::AdvanceCycle() {
+  ++SchedulerCycle;
+  advanceCacheCycle();
+}
+
+void CacheCapacityHazardRecognizer::advanceCacheCycle() {
   // Each cycle drains exactly ScaledDrainPerCycle scaled-units.
   // Unused drain capacity does not carry over to future cycles.
   unsigned Remain =

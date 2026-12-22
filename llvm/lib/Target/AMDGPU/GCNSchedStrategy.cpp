@@ -38,6 +38,7 @@
 #include "llvm/CodeGen/CalcSpillWeights.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
+#include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/MachineOperand.h"
 #include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/MC/MCSchedule.h"
@@ -888,6 +889,63 @@ bool GCNMaxILPSchedStrategy::tryCandidate(SchedCandidate &Cand,
 
 namespace {
 
+static cl::opt<bool> PlumbLdsDmaCadence(
+    "amdgpu-plumb-lds-dma-cadence", cl::Hidden, cl::init(false),
+    cl::desc("Pace gfx950 LDS DMA loads in Plumb when the L1 hazard recognizer "
+             "is enabled"));
+
+static cl::opt<bool> PlumbLdsDmaDagSpacing(
+    "amdgpu-plumb-lds-dma-dag-spacing", cl::Hidden, cl::init(false),
+    cl::desc("Pace 19-load gfx950 Plumb loops with DAG dependencies"));
+
+class PlumbLDSDMASpacingMutation : public ScheduleDAGMutation {
+  const MachineLoopInfo &MLI;
+
+public:
+  explicit PlumbLDSDMASpacingMutation(const MachineLoopInfo &MLI) : MLI(MLI) {}
+
+  void apply(ScheduleDAGInstrs *DAG) override {
+    if (DAG->SUnits.empty() ||
+        !MLI.getLoopFor(DAG->SUnits.front().getInstr()->getParent()))
+      return;
+
+    SmallVector<SUnit *, 19> Loads;
+    for (SUnit &SU : DAG->SUnits)
+      if (SU.getInstr()->mayLoad() &&
+          SIInstrInfo::mayWriteLDSThroughDMA(*SU.getInstr()))
+        Loads.push_back(&SU);
+
+    if (Loads.size() != 19)
+      return;
+
+    for (unsigned I = 1; I < Loads.size(); ++I) {
+      SDep Dep(Loads[I - 1], SDep::Barrier);
+      Dep.setLatency(I == 9 ? 128 : 16);
+      DAG->addEdge(Loads[I], Dep);
+    }
+
+    SDep ExitDep(Loads.back(), SDep::Artificial);
+    ExitDep.setLatency(400);
+    DAG->ExitSU.addPred(ExitDep);
+  }
+};
+
+class PlumbLDSDMALatencyMutation : public ScheduleDAGMutation {
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr &MI = *SU.getInstr();
+      if (!MI.mayLoad() || !SIInstrInfo::mayWriteLDSThroughDMA(MI))
+        continue;
+
+      SU.Latency = 750;
+      SDep ExitDep(&SU, SDep::Artificial);
+      ExitDep.setLatency(SU.Latency - 1);
+      DAG->ExitSU.addPred(ExitDep);
+    }
+  }
+};
+
 class PlumbMFMAOrderMutation : public ScheduleDAGMutation {
 public:
   void apply(ScheduleDAGInstrs *DAG) override {
@@ -916,8 +974,12 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
 
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
-  AMDGPU::addCacheCapacityHazardRecognizer(
-      Top.HazardRec, DAG->MF.getSubtarget<GCNSubtarget>());
+  if (PlumbLdsDmaDagSpacing)
+    return;
+  const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  auto *L1 = AMDGPU::addCacheCapacityHazardRecognizer(Top.HazardRec, ST);
+  if (L1 && PlumbLdsDmaCadence && ST.hasGFX950Insts())
+    L1->setLdsDmaCadence(16, 8, {144, 166});
 }
 
 void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
@@ -930,6 +992,16 @@ void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
 
 void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   DAG.addMutation(std::make_unique<PlumbMFMAOrderMutation>());
+  if (!DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
+    return;
+
+  if (PlumbLdsDmaDagSpacing) {
+    if (Context->MLI)
+      DAG.addMutation(
+          std::make_unique<PlumbLDSDMASpacingMutation>(*Context->MLI));
+  } else {
+    DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
+  }
 }
 
 bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
