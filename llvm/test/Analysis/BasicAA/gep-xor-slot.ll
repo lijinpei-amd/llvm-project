@@ -4,7 +4,7 @@ target datalayout = "e-p:32:32"
 
 define void @disjoint_slots(ptr %base, i32 %load_lane, i32 %store_lane, i1 %done) {
 ; CHECK-LABEL: Function: disjoint_slots:
-; CHECK-NEXT:    MayAlias: i32* %load_ptr, i128* %store_ptr
+; CHECK-NEXT:    NoAlias: i32* %load_ptr, i128* %store_ptr
 entry:
   %load_offset = and i32 %load_lane, 15
   %store_offset = and i32 %store_lane, 7

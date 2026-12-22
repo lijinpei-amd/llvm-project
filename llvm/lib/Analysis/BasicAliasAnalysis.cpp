@@ -1373,12 +1373,49 @@ AliasResult BasicAAResult::aliasGEP(
 
   // If the ranges of potentially accessed bytes are disjoint, there cannot be
   // any overlap.
-  ConstantRange Range1 = OffsetRange.add(
-      ConstantRange(APInt(BW, 0), APInt(BW, V1Size.getValue())));
+  ConstantRange AccessBytes1(APInt(BW, 0), APInt(BW, V1Size.getValue()));
+  ConstantRange Range1 = OffsetRange.add(AccessBytes1);
   ConstantRange Range2 =
       ConstantRange(APInt(BW, 0), APInt(BW, V2Size.getValue()));
   if (Range1.intersectWith(Range2).isEmptySet())
     return AliasResult::NoAlias;
+
+  // Equal and opposite scales on X and (X xor 1) contribute either +Scale
+  // or -Scale. Check both without merging the two offset ranges.
+  if (!AAQI.MayBeCrossIteration) {
+    using namespace PatternMatch;
+    const auto &Indices = DecompGEP1.VarIndices;
+    for (size_t I = 0; I != Indices.size(); ++I) {
+      const VariableGEPIndex &Var = Indices[I];
+      const Value *X;
+      // An i1 toggle can change higher bits after sext followed by zext.
+      if (Var.Val.TruncBits ||
+          !match(Var.Val.V, m_c_Xor(m_Value(X), m_One())) ||
+          X->getType()->isIntegerTy(1))
+        continue;
+
+      auto Other = llvm::find_if(Indices, [&](const VariableGEPIndex &Index) {
+        return Index.Val.V == X && Index.Val.hasSameCastsAs(Var.Val) &&
+               Index.hasNegatedScaleOf(Var);
+      });
+      if (Other == Indices.end())
+        continue;
+
+      DecomposedGEP Remaining = DecompGEP1;
+      size_t J = Other - Indices.begin();
+      Remaining.VarIndices.erase(Remaining.VarIndices.begin() + std::max(I, J));
+      Remaining.VarIndices.erase(Remaining.VarIndices.begin() + std::min(I, J));
+      ConstantRange AccessRange =
+          analyzeVariableOffsets(Remaining, DT).OffsetRange.add(AccessBytes1);
+      if (AccessRange.add(ConstantRange(Var.Scale))
+              .intersectWith(Range2)
+              .isEmptySet() &&
+          AccessRange.add(ConstantRange(-Var.Scale))
+              .intersectWith(Range2)
+              .isEmptySet())
+        return AliasResult::NoAlias;
+    }
+  }
 
   // If a minimum absolute variable offset can be established, employ it to
   // prove that the two accesses are far enough apart.
