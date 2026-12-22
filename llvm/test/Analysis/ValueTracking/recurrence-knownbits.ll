@@ -184,6 +184,77 @@ exit:
   ret i64 %res
 }
 
+define i1 @test_xor_toggle(i1 %c) {
+; CHECK-LABEL: @test_xor_toggle(
+; CHECK-NEXT:  entry:
+; CHECK-NEXT:    br label [[LOOP:%.*]]
+; CHECK:       loop:
+; CHECK-NEXT:    [[IV:%.*]] = phi i32 [ 0, [[ENTRY:%.*]] ], [ [[IV_NEXT:%.*]], [[LOOP]] ]
+; CHECK-NEXT:    [[IV_NEXT]] = xor i32 [[IV]], 1
+; CHECK-NEXT:    br i1 [[C:%.*]], label [[EXIT:%.*]], label [[LOOP]]
+; CHECK:       exit:
+; CHECK-NEXT:    [[RES:%.*]] = icmp ult i32 [[IV]], 2
+; CHECK-NEXT:    ret i1 [[RES]]
+;
+entry:
+  br label %loop
+loop:
+  %iv = phi i32 [0, %entry], [%iv.next, %loop]
+  %iv.next = xor i32 %iv, 1
+  br i1 %c, label %exit, label %loop
+exit:
+  %res = icmp ult i32 %iv, 2
+  ret i1 %res
+}
+
+define i8 @test_xor_variable_step(i8 %x, i1 %c) {
+; CHECK-LABEL: @test_xor_variable_step(
+; CHECK-NEXT:  entry:
+; CHECK-NEXT:    [[STEP:%.*]] = and i8 [[X:%.*]], 3
+; CHECK-NEXT:    br label [[LOOP:%.*]]
+; CHECK:       loop:
+; CHECK-NEXT:    [[IV:%.*]] = phi i8 [ 66, [[ENTRY:%.*]] ], [ [[IV_NEXT:%.*]], [[LOOP]] ]
+; CHECK-NEXT:    [[IV_NEXT]] = xor i8 [[STEP]], [[IV]]
+; CHECK-NEXT:    br i1 [[C:%.*]], label [[EXIT:%.*]], label [[LOOP]]
+; CHECK:       exit:
+; CHECK-NEXT:    [[RES:%.*]] = and i8 [[IV]], -4
+; CHECK-NEXT:    ret i8 [[RES]]
+;
+entry:
+  %step = and i8 %x, 3
+  br label %loop
+loop:
+  %iv = phi i8 [66, %entry], [%iv.next, %loop]
+  %iv.next = xor i8 %step, %iv
+  br i1 %c, label %exit, label %loop
+exit:
+  %res = and i8 %iv, -4
+  ret i8 %res
+}
+
+define <2 x i1> @test_xor_vector_toggle(i1 %c) {
+; CHECK-LABEL: @test_xor_vector_toggle(
+; CHECK-NEXT:  entry:
+; CHECK-NEXT:    br label [[LOOP:%.*]]
+; CHECK:       loop:
+; CHECK-NEXT:    [[IV:%.*]] = phi <2 x i8> [ zeroinitializer, [[ENTRY:%.*]] ], [ [[IV_NEXT:%.*]], [[LOOP]] ]
+; CHECK-NEXT:    [[IV_NEXT]] = xor <2 x i8> [[IV]], <i8 1, i8 2>
+; CHECK-NEXT:    br i1 [[C:%.*]], label [[EXIT:%.*]], label [[LOOP]]
+; CHECK:       exit:
+; CHECK-NEXT:    [[RES:%.*]] = icmp ult <2 x i8> [[IV]], splat (i8 4)
+; CHECK-NEXT:    ret <2 x i1> [[RES]]
+;
+entry:
+  br label %loop
+loop:
+  %iv = phi <2 x i8> [zeroinitializer, %entry], [%iv.next, %loop]
+  %iv.next = xor <2 x i8> %iv, <i8 1, i8 2>
+  br i1 %c, label %exit, label %loop
+exit:
+  %res = icmp ult <2 x i8> %iv, splat (i8 4)
+  ret <2 x i1> %res
+}
+
 define i64 @test_ashr_zeros(i1 %c) {
 ; CHECK-LABEL: @test_ashr_zeros(
 ; CHECK-NEXT:  entry:
