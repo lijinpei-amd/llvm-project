@@ -200,21 +200,18 @@ void GCNHazardRecognizer::schedulerAdvanceCycle() {
   }
 }
 
+bool GCNHazardRecognizer::supportsCoExecWindowModel(const GCNSubtarget &ST) {
+  // WMMA slot patterns use gfx1250 timings.
+  return ST.hasGFX940Insts() ||
+         (ST.hasWMMACoexecutionHazards() && ST.hasTransCoexecutionHazard() &&
+          AMDGPU::isGFX1250(ST));
+}
+
 bool GCNHazardRecognizer::hasCoExecWindowModel() const {
-  // The co-execution slot patterns returned by getCoExecInfo() are derived from
-  // gfx1250 timings, so the window model is restricted to gfx1250 for now.
-  // gfx1251 and gfx12.5-generic report the same co-execution hazard features
-  // but have different WMMA latencies, so they need their own slot patterns
-  // before they can be modeled here.
-  if (ST.hasWMMACoexecutionHazards() && ST.hasTransCoexecutionHazard() &&
-      AMDGPU::isGFX1250(ST))
-    return true;
-
-  if (ST.hasGFX940Insts() &&
-      AMDGPU::getSchedStrategy(ST.getCLOpts(), MF.getFunction()) == "coexec")
-    return true;
-
-  return false;
+  return supportsCoExecWindowModel(ST) &&
+         (isPreRA() || !ST.hasGFX940Insts() ||
+          AMDGPU::getSchedStrategy(ST.getCLOpts(), MF.getFunction()) ==
+              "coexec");
 }
 
 void GCNHazardRecognizer::updateWMMAWindowState(const MachineInstr &MI) {

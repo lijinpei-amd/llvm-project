@@ -318,6 +318,8 @@ public:
   // Co-execution Window Queries
   //===--------------------------------------------------------------------===//
 
+  static bool supportsCoExecWindowModel(const GCNSubtarget &ST);
+
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,
                                                 const SIInstrInfo &TII);

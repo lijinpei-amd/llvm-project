@@ -1,0 +1,29 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 \
+# RUN:   -debug-only=gcn-hazard-recognizer,gcn-hazard-recognizer-verbose -filetype=null %s 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb \
+# RUN:   -amdgpu-plumb-lds-dma-dag-spacing \
+# RUN:   -debug-only=gcn-hazard-recognizer,gcn-hazard-recognizer-verbose -filetype=null %s 2>&1 | FileCheck %s
+
+# CHECK:      WMMA window started: {{.*}}(window=8)
+# CHECK-NEXT:   %m0:{{.*}}V_MFMA_F32_16X16X32_F16_e64
+# CHECK:      Scheduler AdvanceCycle: stage 0->1
+# CHECK:      CoExec stall: stage=1{{.*}}mask=VALU -> stall 1 (next allowed=2)
+# CHECK:      Stage 1{{.*}}Emit [SALU]: %s:
+# CHECK:      Stage 2{{.*}}Emit [VALU]: %v:
+# CHECK:      Stage 4{{.*}}Emit [WMMA]: %m1:
+# CHECK:      CoExec window interrupted at stage 4:
+# CHECK:      WMMA window started: {{.*}}(window=8)
+# CHECK-NEXT:   %m1:{{.*}}V_MFMA_F32_16X16X32_F16_e64
+
+---
+name: plumb_coexec_window
+body: |
+  bb.0:
+    %m0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %a:vreg_128_align2, undef %b:vreg_128_align2, undef %c:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %m1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %a, undef %b, undef %c, 0, 0, 0, implicit $mode, implicit $exec
+    %v:vgpr_32 = V_ADD_F32_e32 undef %x:vgpr_32, undef %y:vgpr_32, implicit $mode, implicit $exec
+    %s:sgpr_32 = S_ADD_I32 undef $sgpr10, undef $sgpr11, implicit-def $scc
+    S_ENDPGM 0, implicit %m0, implicit %m1, implicit %v, implicit %s
+...

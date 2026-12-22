@@ -974,9 +974,13 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
 
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
+  const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  if (GCNHazardRecognizer::supportsCoExecWindowModel(ST))
+    Top.HazardRec = std::make_unique<GCNHazardRecognizer>(
+        DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
+
   if (PlumbLdsDmaDagSpacing)
     return;
-  const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
   auto *L1 = AMDGPU::addCacheCapacityHazardRecognizer(Top.HazardRec, ST);
   if (L1 && PlumbLdsDmaCadence && ST.hasGFX950Insts())
     L1->setLdsDmaCadence(16, 8, {144, 166});
