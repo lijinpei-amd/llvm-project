@@ -49,20 +49,20 @@ body: |
   ; CHECK-NEXT:   %f0_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f0_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f0_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f1_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf1, 0, 0, 0, implicit $mode, implicit $exec
-  ; CHECK-NEXT:   %f1_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f1_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f2_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf2, 0, 0, 0, implicit $mode, implicit $exec
-  ; CHECK-NEXT:   %f2_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f2_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f3_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf3, 0, 0, 0, implicit $mode, implicit $exec
-  ; CHECK-NEXT:   %f3_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f3_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f4_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf4, 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %f1_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f1_0, 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %f2_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f2_0, 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %f3_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f3_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f4_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f4_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f5_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf5, 0, 0, 0, implicit $mode, implicit $exec
-  ; CHECK-NEXT:   %f5_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f5_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f6_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf6, 0, 0, 0, implicit $mode, implicit $exec
-  ; CHECK-NEXT:   %f6_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f6_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %f7_0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %initf7, 0, 0, 0, implicit $mode, implicit $exec
-  ; CHECK-NEXT:   %f7_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f7_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %a0:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, [[COPY]], 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %f5_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f5_0, 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %f6_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f6_0, 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %f7_1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %f7_0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   %a1:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %m0, %m1, %a0, 0, 0, 0, implicit $mode, implicit $exec
   ; CHECK-NEXT:   S_CBRANCH_SCC1 %bb.3, implicit undef $scc
   ; CHECK-NEXT:   S_BRANCH %bb.2

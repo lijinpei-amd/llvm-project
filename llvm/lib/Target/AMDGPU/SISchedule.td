@@ -125,6 +125,9 @@ def HWRC   : ProcResource<1> { // Register destination cache
 def HWXDL   : ProcResource<1> { // MFMA CU
   let BufferSize = 0;
 }
+def HWXDLGFX950 : ProcResource<1> {
+  let BufferSize = 1;
+}
 
 class HWWriteRes<SchedWrite write, list<ProcResourceKind> resources,
                  int latency> : WriteRes<write, resources> {
@@ -148,7 +151,8 @@ def MIReadVGPR : SchedReadVariant<[
 // guide. They may not be accurate.
 
 // The latency values are 1 / (operations / cycle) / 4.
-multiclass SICommonWriteRes<int MFMAReadAdvance = -4> {
+multiclass SICommonWriteRes<int MFMAReadAdvance = -4,
+                            ProcResourceKind XDL = HWXDL> {
 
   let RetireOOO = 1 in { // llvm-mca specific flag
   def : HWWriteRes<WriteBranch,  [HWBranch], 8>;
@@ -172,13 +176,13 @@ multiclass SICommonWriteRes<int MFMAReadAdvance = -4> {
   def : HWVALUWriteRes<Write16PassDGEMM,  16>;
 
   let ReleaseAtCycles = [2] in
-  def : HWWriteRes<Write2PassMAI,  [HWXDL], 2>;
+  def : HWWriteRes<Write2PassMAI,  [XDL], 2>;
   let ReleaseAtCycles = [4] in
-  def : HWWriteRes<Write4PassMAI,  [HWXDL], 4>;
+  def : HWWriteRes<Write4PassMAI,  [XDL], 4>;
   let ReleaseAtCycles = [8] in
-  def : HWWriteRes<Write8PassMAI,  [HWXDL], 8>;
+  def : HWWriteRes<Write8PassMAI,  [XDL], 8>;
   let ReleaseAtCycles = [16] in
-  def : HWWriteRes<Write16PassMAI, [HWXDL], 16>;
+  def : HWWriteRes<Write16PassMAI, [XDL], 16>;
 
   let NumMicroOps = 0 in {
   def : HWWriteRes<WriteVALUDummy, [HWVALU],  1>;
@@ -314,7 +318,7 @@ def : InstRW<[Write8PassMAI,   MIMFMARead], (instregex "^V_SMFMAC_.32_32X32X")>;
 
 
 let SchedModel = SIDPGFX950FullSpeedModel in {
-defm : SICommonWriteRes<0>;
+defm : SICommonWriteRes<0, HWXDLGFX950>;
 
 let RetireOOO = 1 in
 def : HWWriteRes<WriteLDSRead, [HWLGKM], 16>;

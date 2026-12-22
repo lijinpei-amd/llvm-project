@@ -1,0 +1,113 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-lds-read-issue -debug-only=machine-scheduler -o /dev/null %s 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -debug-only=machine-scheduler -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=BASE
+
+# CHECK-LABEL: ScheduleDAGMILive::schedule starting
+# CHECK: Scheduling SU(0) {{.*}}V_MOV_B32
+# CHECK: hazard: SU(1) reported by HazardRec
+# CHECK: Scheduling SU(2) {{.*}}S_MOV_B32
+# CHECK: Scheduling SU(1) {{.*}}DS_READ_B32
+# CHECK: Max MOps 1 at cycle 3
+# BASE-LABEL: ScheduleDAGMILive::schedule starting
+# BASE: Scheduling SU(0) {{.*}}V_MOV_B32
+# BASE: Scheduling SU(1) {{.*}}DS_READ_B32
+# BASE: Max MOps 1 at cycle 1
+
+# CHECK-LABEL: ScheduleDAGMILive::schedule starting
+# CHECK: Scheduling SU(0) {{.*}}V_MOV_B32
+# CHECK: Scheduling SU(1) {{.*}}S_MOV_B32
+# CHECK: Scheduling SU(2) {{.*}}S_MOV_B32
+# CHECK: Scheduling SU(3) {{.*}}DS_READ_B32
+# CHECK: Scheduling SU(4) {{.*}}DS_READ_B32
+# CHECK-NOT: Scheduling SU(5)
+# CHECK: Scheduling SU(6) {{.*}}V_MFMA
+# CHECK: Max MOps 1 at cycle 5
+# CHECK: Scheduling SU(5) {{.*}}DS_READ_B32
+# CHECK: Max MOps 1 at cycle 7
+
+# CHECK-LABEL: ScheduleDAGMILive::schedule starting
+# CHECK: Scheduling SU(0) {{.*}}V_MOV_B32
+# CHECK: Scheduling SU(3) {{.*}}COPY
+# CHECK-NOT: Scheduling SU(4)
+# CHECK: Scheduling SU(7) {{.*}}V_MFMA
+# CHECK: Scheduling SU(4) {{.*}}DS_READ_B32
+
+# CHECK-LABEL: ScheduleDAGMILive::schedule starting
+# CHECK: Scheduling SU(5) {{.*}}DS_READ_B128
+# CHECK: Max MOps 1 at cycle 5
+# CHECK: hazard: SU(6) reported by HazardRec
+# CHECK: Scheduling SU(6) {{.*}}DS_READ_B128
+# CHECK: Max MOps 1 at cycle 13
+# BASE-LABEL: ScheduleDAGMILive::schedule starting
+# BASE-LABEL: ScheduleDAGMILive::schedule starting
+# BASE-LABEL: ScheduleDAGMILive::schedule starting
+# BASE: Scheduling SU(6) {{.*}}DS_READ_B128
+# BASE: Max MOps 1 at cycle 6
+
+---
+name: valu_gap
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $exec
+    %0:vgpr_32 = V_MOV_B32_e32 $vgpr0, implicit $exec
+    %1:vgpr_32 = DS_READ_B32_gfx9 %0, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    %2:sgpr_32 = S_MOV_B32 1, implicit %0
+    S_ENDPGM 0, implicit %1, implicit %2
+...
+---
+name: prefer_two_reads
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %0:vgpr_32 = V_MOV_B32_e32 $vgpr0, implicit $exec
+    %9:sgpr_32 = S_MOV_B32 1, implicit %0
+    %10:sgpr_32 = S_MOV_B32 2, implicit %9
+    %1:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 0, 0, implicit $exec, implicit %10 :: (load (s32), addrspace 3)
+    %2:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 4, 0, implicit $exec, implicit %10 :: (load (s32), addrspace 3)
+    %3:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 8, 0, implicit $exec, implicit %10 :: (load (s32), addrspace 3)
+    %4:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec, implicit %10
+    %5:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %4, 0, 0, 0, implicit $mode, implicit $exec
+    %6:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %5, 0, 0, 0, implicit $mode, implicit $exec
+    %7:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %6, 0, 0, 0, implicit $mode, implicit $exec
+    %8:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %7, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %1, implicit %2, implicit %3, implicit %8
+...
+---
+name: cancel_preference
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %0:vgpr_32 = V_MOV_B32_e32 $vgpr0, implicit $exec
+    %9:sgpr_32 = S_MOV_B32 1, implicit %0
+    %10:sgpr_32 = S_MOV_B32 2, implicit %9
+    %11:sgpr_32 = COPY %10
+    %1:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 0, 0, implicit $exec, implicit %11 :: (load (s32), addrspace 3)
+    %2:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 4, 0, implicit $exec, implicit %11 :: (load (s32), addrspace 3)
+    %3:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 8, 0, implicit $exec, implicit %11 :: (load (s32), addrspace 3)
+    %4:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec, implicit %11
+    %5:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %4, 0, 0, 0, implicit $mode, implicit $exec
+    %6:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %5, 0, 0, 0, implicit $mode, implicit $exec
+    %7:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %6, 0, 0, 0, implicit $mode, implicit $exec
+    %8:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %7, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %1, implicit %2, implicit %3, implicit %8
+...
+---
+name: lds_queue
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $exec
+    %0:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 16, 0, implicit $exec :: (load (s128), addrspace 3)
+    %2:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 32, 0, implicit $exec :: (load (s128), addrspace 3)
+    %3:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 48, 0, implicit $exec :: (load (s128), addrspace 3)
+    %4:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 64, 0, implicit $exec :: (load (s128), addrspace 3)
+    %5:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 80, 0, implicit $exec :: (load (s128), addrspace 3)
+    %6:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 96, 0, implicit $exec :: (load (s128), addrspace 3)
+    S_ENDPGM 0, implicit %0, implicit %1, implicit %2, implicit %3, implicit %4, implicit %5, implicit %6
+...

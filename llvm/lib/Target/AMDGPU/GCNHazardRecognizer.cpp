@@ -1406,20 +1406,25 @@ int GCNHazardRecognizer::checkVMEMHazards(MachineInstr *VMEM) const {
   return WaitStatesNeeded;
 }
 
-int GCNHazardRecognizer::checkDPPHazards(MachineInstr *DPP) const {
-  const SIRegisterInfo *TRI = ST.getRegisterInfo();
-  const SIInstrInfo *TII = ST.getInstrInfo();
+static constexpr int DppVgprWaitStates = 2;
+static constexpr int PermlaneVgprWaitStates = 2;
 
+static bool isVGPRUse(const MachineOperand &Use, const GCNSubtarget &ST) {
+  return Use.isReg() && Use.getReg() &&
+         ST.getRegisterInfo()->isVGPR(Use.getParent()->getMF()->getRegInfo(),
+                                      Use.getReg());
+}
+
+int GCNHazardRecognizer::checkDPPHazards(MachineInstr *DPP) const {
   // Check for DPP VGPR read after VALU VGPR write and EXEC write.
-  int DppVgprWaitStates = 2;
   int DppExecWaitStates = 5;
   int WaitStatesNeeded = 0;
-  auto IsHazardDefFn = [TII](const MachineInstr &MI) {
-    return TII->isVALU(MI, /*AllowLDSDMA=*/false);
+  auto IsHazardDefFn = [](const MachineInstr &MI) {
+    return SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false);
   };
 
   for (const MachineOperand &Use : DPP->uses()) {
-    if (!Use.isReg() || !TRI->isVGPR(MF.getRegInfo(), Use.getReg()))
+    if (!isVGPRUse(Use, ST))
       continue;
     int WaitStatesNeededForUse =
         DppVgprWaitStates - getWaitStatesSinceDef(
@@ -3577,6 +3582,13 @@ int GCNHazardRecognizer::getMFMAReadWaitStates(const MachineInstr &Consumer,
   return NeedWaitStates;
 }
 
+static constexpr int VALUToMFMAWaitStates = 2;
+
+static bool isVALUToMFMAHazardProducer(const MachineInstr &MI) {
+  return SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false) &&
+         !SIInstrInfo::isMFMA(MI) && !SIInstrInfo::isDOT(MI);
+}
+
 int GCNHazardRecognizer::checkMAIHazards90A(MachineInstr *MI) const {
   int WaitStatesNeeded = 0;
   unsigned Opc = MI->getOpcode();
@@ -3584,11 +3596,6 @@ int GCNHazardRecognizer::checkMAIHazards90A(MachineInstr *MI) const {
   auto IsLegacyVALUFn = [](const MachineInstr &MI) {
     return SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false) &&
            !SIInstrInfo::isMFMA(MI);
-  };
-
-  auto IsLegacyVALUNotDotFn = [](const MachineInstr &MI) {
-    return SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false) &&
-           !SIInstrInfo::isMFMA(MI) && !SIInstrInfo::isDOT(MI);
   };
 
   if (!SIInstrInfo::isMFMA(*MI))
@@ -3604,7 +3611,6 @@ int GCNHazardRecognizer::checkMAIHazards90A(MachineInstr *MI) const {
 
   // Loop for both DGEMM and S/HGEMM 2nd instruction.
   for (const MachineOperand &Use : MI->explicit_uses()) {
-    const int LegacyVALUNotDotWritesVGPRWaitStates = 2;
     const int MaxWaitStates =
         GFX940_XDL_N_PassWritesVGPROverlappedSrcABWaitStates(
             16, ST.hasGFX950Insts());
@@ -3613,8 +3619,9 @@ int GCNHazardRecognizer::checkMAIHazards90A(MachineInstr *MI) const {
       continue;
     Register Reg = Use.getReg();
 
-    WaitStatesNeededForUse = LegacyVALUNotDotWritesVGPRWaitStates -
-      getWaitStatesSinceDef(Reg, IsLegacyVALUNotDotFn, MaxWaitStates);
+    WaitStatesNeededForUse =
+        VALUToMFMAWaitStates -
+        getWaitStatesSinceDef(Reg, isVALUToMFMAHazardProducer, MaxWaitStates);
     WaitStatesNeeded = std::max(WaitStatesNeeded, WaitStatesNeededForUse);
 
     int OpNo = Use.getOperandNo();
@@ -3701,20 +3708,18 @@ int GCNHazardRecognizer::checkPermlaneHazards(MachineInstr *MI) const {
   };
 
   const int VCmpXWritesExecWaitStates = 4;
-  const int VALUWritesVDstWaitStates = 2;
   int WaitStatesNeeded = 0;
 
   for (const MachineOperand &Op : MI->explicit_uses()) {
-    if (!Op.isReg() || !TRI->isVGPR(MF.getRegInfo(), Op.getReg()))
+    if (!isVGPRUse(Op, ST))
       continue;
     Register Reg = Op.getReg();
 
     int WaitStatesSinceDef =
-        VALUWritesVDstWaitStates -
-        getWaitStatesSinceDef(Reg, IsVALUFn,
-                              /*MaxWaitStates=*/VALUWritesVDstWaitStates);
+        PermlaneVgprWaitStates -
+        getWaitStatesSinceDef(Reg, IsVALUFn, PermlaneVgprWaitStates);
     WaitStatesNeeded = std::max(WaitStatesNeeded, WaitStatesSinceDef);
-    if (WaitStatesNeeded >= VALUWritesVDstWaitStates)
+    if (WaitStatesNeeded >= PermlaneVgprWaitStates)
       break;
   }
 
@@ -3760,6 +3765,84 @@ static int GFX940_SMFMA_N_PassWriteVgprVALUMemExpReadWaitStates(int NumPasses) {
   // 8 pass -> 10
   // 16 pass -> 18
   return NumPasses + 2;
+}
+
+static int getDotResultWaitStates(const MachineInstr &Producer,
+                                  const MachineOperand &Use) {
+  unsigned ConsumerOpcode = Use.getParent()->getOpcode();
+  int SrcCIdx =
+      AMDGPU::getNamedOperandIdx(ConsumerOpcode, AMDGPU::OpName::src2);
+  int UseIdx = Use.getOperandNo();
+  return Producer.getOpcode() == ConsumerOpcode && UseIdx == SrcCIdx ? 0 : 3;
+}
+
+static int getMFMAResultWaitStates(const MachineInstr &Producer,
+                                   bool IsMemOrExport, const GCNSubtarget &ST,
+                                   const TargetSchedModel &SchedModel) {
+  int NumPasses = SchedModel.computeInstrLatency(&Producer);
+  if (SIInstrInfo::isDGEMM(Producer.getOpcode())) {
+    switch (NumPasses) {
+    case 4:
+      return IsMemOrExport ? 9 : 6;
+    case 8:
+    case 16:
+      return IsMemOrExport ? 18 : (ST.hasGFX950Insts() ? 19 : 11);
+    default:
+      llvm_unreachable("unexpected dgemm");
+    }
+  }
+
+  if (ST.hasGFX940Insts())
+    return ST.getInstrInfo()->isXDL(Producer)
+               ? GFX940_XDL_N_PassWriteVgprVALUMemExpReadWaitStates(
+                     NumPasses, ST.hasGFX950Insts())
+               : GFX940_SMFMA_N_PassWriteVgprVALUMemExpReadWaitStates(
+                     NumPasses);
+
+  switch (NumPasses) {
+  case 2:
+    return 5;
+  case 8:
+    return 11;
+  case 16:
+    return 19;
+  default:
+    llvm_unreachable("unexpected number of passes for mfma");
+  }
+}
+
+int GCNHazardRecognizer::getVALUDataDepWaitStates(
+    const MachineOperand &Def, const MachineOperand &Use,
+    const GCNSubtarget &ST, const TargetSchedModel &SchedModel) {
+  const MachineInstr &Producer = *Def.getParent();
+  const MachineInstr &Consumer = *Use.getParent();
+  if (ST.hasNoDataDepHazard() ||
+      !SIInstrInfo::isVALU(Producer, /*AllowLDSDMA=*/false) ||
+      !SIInstrInfo::isVALU(Consumer, /*AllowLDSDMA=*/false))
+    return 0;
+
+  if (SIInstrInfo::isMFMA(Consumer))
+    return !Use.isImplicit() && isVALUToMFMAHazardProducer(Producer)
+               ? VALUToMFMAWaitStates
+               : 0;
+
+  int WaitStates = 0;
+  if (SIInstrInfo::isDPP(Consumer) && isVGPRUse(Use, ST))
+    WaitStates = DppVgprWaitStates;
+  if (ST.hasPermlaneForwardingHazard() && isPermlane(Consumer) &&
+      !Use.isImplicit() && isVGPRUse(Use, ST))
+    WaitStates = std::max(WaitStates, PermlaneVgprWaitStates);
+
+  if (ST.hasGFX90AInsts() && !Use.isImplicit() && Def.getOperandNo() == 0) {
+    if (SIInstrInfo::isMFMA(Producer))
+      return std::max(WaitStates,
+                      getMFMAResultWaitStates(Producer, /*IsMemOrExport=*/false,
+                                              ST, SchedModel));
+    if (SIInstrInfo::isDOT(Producer))
+      return std::max(WaitStates, getDotResultWaitStates(Producer, Use));
+  }
+
+  return WaitStates;
 }
 
 int GCNHazardRecognizer::checkMAIVALUHazards(MachineInstr *MI) const {
@@ -3813,20 +3896,7 @@ int GCNHazardRecognizer::checkMAIVALUHazards(MachineInstr *MI) const {
     return true;
   };
 
-  int SrcCIdx = AMDGPU::getNamedOperandIdx(MI->getOpcode(),
-                                           AMDGPU::OpName::src2);
-
   if (IsMemOrExport || IsVALU) {
-    const int SMFMA4x4WriteVgprVALUMemExpReadWaitStates = 5;
-    const int SMFMA16x16WriteVgprVALUMemExpReadWaitStates = 11;
-    const int SMFMA32x32WriteVgprVALUMemExpReadWaitStates = 19;
-    const int DMFMA4x4WriteVgprMemExpReadWaitStates = 9;
-    const int DMFMA16x16WriteVgprMemExpReadWaitStates = 18;
-    const int DMFMA4x4WriteVgprVALUReadWaitStates = 6;
-    const int DMFMA16x16WriteVgprVALUReadWaitStates = 11;
-    const int GFX950_DMFMA16x16WriteVgprVALUReadWaitStates = 19;
-    const int DotWriteSameDotReadSrcAB = 3;
-    const int DotWriteDifferentVALURead = 3;
     const int DMFMABetweenVALUWriteVMEMRead = 2;
     const int MaxWaitStates =
         GFX940_XDL_N_PassWriteVgprVALUMemExpReadWaitStates(16,
@@ -3840,18 +3910,10 @@ int GCNHazardRecognizer::checkMAIVALUHazards(MachineInstr *MI) const {
       DOT = nullptr;
       int WaitStatesSinceDef = getWaitStatesSinceDef(Reg, IsDotWriteFn,
                                                      MaxWaitStates);
-      if (DOT) {
-        int NeedWaitStates = 0;
-        if (DOT->getOpcode() == MI->getOpcode()) {
-          if (&Use - &MI->getOperand(0) != SrcCIdx)
-            NeedWaitStates = DotWriteSameDotReadSrcAB;
-        } else {
-          NeedWaitStates = DotWriteDifferentVALURead;
-        }
-
-        int WaitStatesNeededForUse = NeedWaitStates - WaitStatesSinceDef;
-        WaitStatesNeeded = std::max(WaitStatesNeeded, WaitStatesNeededForUse);
-      }
+      if (DOT)
+        WaitStatesNeeded =
+            std::max(WaitStatesNeeded,
+                     getDotResultWaitStates(*DOT, Use) - WaitStatesSinceDef);
 
       // Workaround for HW data hazard bug observed only in GFX90A. When there
       // is a DGEMM instruction in-between a VALU and a VMEM instruction it
@@ -3869,64 +3931,17 @@ int GCNHazardRecognizer::checkMAIVALUHazards(MachineInstr *MI) const {
         }
       }
 
-      auto MFMAWindow = [&](const MachineInstr &Producer) {
-        int NumPasses = TSchedModel.computeInstrLatency(&Producer);
-        int NeedWaitStates = MaxWaitStates;
-
-        if (SIInstrInfo::isDGEMM(Producer.getOpcode())) {
-          switch (NumPasses) {
-          case 4:
-            NeedWaitStates = IsMemOrExport
-                                 ? DMFMA4x4WriteVgprMemExpReadWaitStates
-                                 : DMFMA4x4WriteVgprVALUReadWaitStates;
-            break;
-          case 8:
-          case 16:
-            NeedWaitStates =
-                IsMemOrExport
-                    ? DMFMA16x16WriteVgprMemExpReadWaitStates
-                    : (ST.hasGFX950Insts()
-                           ? GFX950_DMFMA16x16WriteVgprVALUReadWaitStates
-                           : DMFMA16x16WriteVgprVALUReadWaitStates);
-            break;
-          default:
-            llvm_unreachable("unexpected dgemm");
-          }
-        } else if (ST.hasGFX940Insts()) {
-          NeedWaitStates =
-              TII.isXDL(Producer)
-                  ? GFX940_XDL_N_PassWriteVgprVALUMemExpReadWaitStates(
-                        NumPasses, ST.hasGFX950Insts())
-                  : GFX940_SMFMA_N_PassWriteVgprVALUMemExpReadWaitStates(
-                        NumPasses);
-        } else {
-          switch (NumPasses) {
-          case 2:
-            NeedWaitStates = SMFMA4x4WriteVgprVALUMemExpReadWaitStates;
-            break;
-          case 8:
-            NeedWaitStates = SMFMA16x16WriteVgprVALUMemExpReadWaitStates;
-            break;
-          case 16:
-            NeedWaitStates = SMFMA32x32WriteVgprVALUMemExpReadWaitStates;
-            break;
-          default:
-            llvm_unreachable("unexpected number of passes for mfma");
-          }
-        }
-
-        assert(NeedWaitStates <= MaxWaitStates &&
-               "hazard requirement exceeds the scan window");
-        return NeedWaitStates;
-      };
-
       WaitStatesNeeded = std::max(
           WaitStatesNeeded,
           getMaxWindowDeficit(MaxWaitStates,
                               [&](const MachineInstr &P) -> std::optional<int> {
                                 if (!IsMFMAWriteFn(P))
                                   return std::nullopt;
-                                return MFMAWindow(P);
+                                int WaitStates = getMFMAResultWaitStates(
+                                    P, IsMemOrExport, ST, TSchedModel);
+                                assert(WaitStates <= MaxWaitStates &&
+                                       "hazard exceeds the scan window");
+                                return WaitStates;
                               }));
 
       if (WaitStatesNeeded >= MaxWaitStates)

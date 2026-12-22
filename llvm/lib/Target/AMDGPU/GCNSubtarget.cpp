@@ -18,6 +18,7 @@
 #include "AMDGPURegisterBankInfo.h"
 #include "AMDGPUSelectionDAGInfo.h"
 #include "AMDGPUTargetMachine.h"
+#include "GCNHazardRecognizer.h"
 #include "SIMachineFunctionInfo.h"
 #include "Utils/AMDGPUBaseInfo.h"
 #include "llvm/ADT/SmallString.h"
@@ -890,6 +891,11 @@ void GCNSubtarget::adjustSchedDependency(
     // pseudo operands.
     Dep.setLatency(InstrInfo.getSchedModel().computeOperandLatency(
         DefI, DefOpIdx, UseI, UseOpIdx));
+  } else if (hasGFX950Insts() && Dep.getReg().isVirtual()) {
+    if (int WaitStates = GCNHazardRecognizer::getVALUDataDepWaitStates(
+            DefI->getOperand(DefOpIdx), UseI->getOperand(UseOpIdx), *this,
+            *SchedModel))
+      Dep.setLatency(std::max(Dep.getLatency(), unsigned(WaitStates + 1)));
   }
 }
 

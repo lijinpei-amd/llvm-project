@@ -40,6 +40,7 @@
 #include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
 #include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/MachineOperand.h"
+#include "llvm/CodeGen/MultiHazardRecognizer.h"
 #include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/MC/MCSchedule.h"
 #include "llvm/MC/TargetRegistry.h"
@@ -898,6 +899,15 @@ static cl::opt<bool> PlumbLdsDmaDagSpacing(
     "amdgpu-plumb-lds-dma-dag-spacing", cl::Hidden, cl::init(false),
     cl::desc("Pace 19-load gfx950 Plumb loops with DAG dependencies"));
 
+static cl::opt<bool> PlumbLDSReadIssue(
+    "amdgpu-plumb-lds-read-issue", cl::Hidden, cl::init(false),
+    cl::desc("Model gfx950 LDS read issue and prefer LDS reads after VALU in "
+             "Plumb"));
+
+static bool isDSRead(const MachineInstr &MI) {
+  return SIInstrInfo::isDS(MI) && MI.mayLoad() && !MI.mayStore();
+}
+
 class PlumbLDSDMASpacingMutation : public ScheduleDAGMutation {
   const MachineLoopInfo &MLI;
 
@@ -967,6 +977,118 @@ public:
 
 } // namespace
 
+namespace llvm {
+
+class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
+  static constexpr unsigned ClockCyclesPerSchedCycle = 4;
+  static constexpr unsigned VALUToLDSGap = 8;
+  static constexpr unsigned LDSReturnLatency = 35;
+  static constexpr unsigned MaxReadsInFlight = 6;
+  static constexpr unsigned LDSFIFOSize = 4; // One wave per SIMD.
+
+  struct ReadTiming {
+    unsigned ServiceStart;
+    unsigned DataReady;
+  };
+
+  const SIInstrInfo &TII;
+  SmallVector<ReadTiming, MaxReadsInFlight> Reads;
+  unsigned Cycle = 0;
+  unsigned VALUReadReady = 0;
+  unsigned MFMAReadReady = 0;
+  unsigned LDSFree = 0;
+  unsigned PreferredReads = 0;
+
+  static unsigned getReadServiceCycles(StringRef Opcode) {
+    if (Opcode.contains("B128") || Opcode.contains("READ2_B64") ||
+        Opcode.contains("READ2ST64_B64"))
+      return 16;
+    if (Opcode.contains("B96"))
+      return 12;
+    if (Opcode.contains("B64") || Opcode.contains("READ2_B32") ||
+        Opcode.contains("READ2ST64_B32"))
+      return 8;
+    if (Opcode.contains("B16") || Opcode.contains("I16") ||
+        Opcode.contains("U16"))
+      return 2;
+    if (Opcode.contains("B8") || Opcode.contains("I8") || Opcode.contains("U8"))
+      return 1;
+    return 4;
+  }
+
+  static unsigned getVALUIssueCycles(StringRef Opcode) {
+    if (Opcode.starts_with("V_EXP_") || Opcode.starts_with("V_LOG_") ||
+        Opcode.starts_with("V_RCP_") || Opcode.starts_with("V_RSQ_") ||
+        Opcode.starts_with("V_SQRT_") || Opcode.contains("PERMLANE") ||
+        Opcode.starts_with("V_MUL_LO_U32") || Opcode.starts_with("V_MAD_U64"))
+      return 8;
+    return ClockCyclesPerSchedCycle;
+  }
+
+  bool canIssueRead(unsigned AtCycle) const {
+    if (AtCycle < std::max(VALUReadReady, MFMAReadReady))
+      return false;
+    return llvm::count_if(Reads,
+                          [=](ReadTiming R) { return R.DataReady > AtCycle; }) <
+               MaxReadsInFlight &&
+           llvm::count_if(
+               Reads, [=](ReadTiming R) { return R.ServiceStart > AtCycle; }) <
+               LDSFIFOSize;
+  }
+
+public:
+  explicit PlumbLDSReadHazardRecognizer(const SIInstrInfo &TII) : TII(TII) {
+    MaxLookAhead = divideCeil(LDSReturnLatency + 16, ClockCyclesPerSchedCycle);
+  }
+
+  bool prefersRead() const { return PreferredReads != 0; }
+
+  HazardType getHazardType(SUnit *SU, int Stalls) override {
+    assert(Stalls >= 0 && "Plumb schedules top down");
+    unsigned AtCycle = Cycle + Stalls * ClockCyclesPerSchedCycle;
+    return isDSRead(*SU->getInstr()) && !canIssueRead(AtCycle) ? Hazard
+                                                               : NoHazard;
+  }
+
+  void EmitInstruction(SUnit *SU) override {
+    const MachineInstr &MI = *SU->getInstr();
+    if (isDSRead(MI)) {
+      unsigned Start = std::max(Cycle, LDSFree);
+      LDSFree = Start + getReadServiceCycles(TII.getName(MI.getOpcode()));
+      Reads.push_back({Start, LDSFree + LDSReturnLatency});
+      if (PreferredReads)
+        --PreferredReads;
+      return;
+    }
+
+    bool IsMFMA = SIInstrInfo::isMFMA(MI);
+    if (!IsMFMA && SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false)) {
+      VALUReadReady = Cycle + getVALUIssueCycles(TII.getName(MI.getOpcode())) +
+                      VALUToLDSGap;
+      PreferredReads = 2;
+      return;
+    }
+
+    // Fill a blocked issue slot before the first preferred read.
+    if (PreferredReads && (PreferredReads == 1 || canIssueRead(Cycle)))
+      PreferredReads = 0;
+    if (IsMFMA)
+      MFMAReadReady = Cycle + 8;
+  }
+
+  void AdvanceCycle() override {
+    Cycle += ClockCyclesPerSchedCycle;
+    llvm::erase_if(Reads, [&](ReadTiming R) { return R.DataReady <= Cycle; });
+  }
+
+  void Reset() override {
+    Reads.clear();
+    Cycle = VALUReadReady = MFMAReadReady = LDSFree = PreferredReads = 0;
+  }
+};
+
+} // namespace llvm
+
 GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
     : GCNSchedStrategy(C) {
   SchedStages.push_back(GCNSchedStageID::ILPInitialSchedule);
@@ -978,6 +1100,17 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST))
     Top.HazardRec = std::make_unique<GCNHazardRecognizer>(
         DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
+
+  LDSReadHazard = nullptr;
+  if (PlumbLDSReadIssue && ST.hasGFX950Insts()) {
+    auto Recognizer =
+        std::make_unique<PlumbLDSReadHazardRecognizer>(*ST.getInstrInfo());
+    LDSReadHazard = Recognizer.get();
+    auto Multi = std::make_unique<MultiHazardRecognizer>();
+    Multi->AddHazardRecognizer(std::move(Top.HazardRec));
+    Multi->AddHazardRecognizer(std::move(Recognizer));
+    Top.HazardRec = std::move(Multi);
+  }
 
   if (PlumbLdsDmaDagSpacing)
     return;
@@ -1033,6 +1166,12 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
     // Prioritize instructions that read unbuffered resources by stall cycles.
     if (tryLess(Zone->getLatencyStallCycles(TryCand.SU),
                 Zone->getLatencyStallCycles(Cand.SU), TryCand, Cand, Stall))
+      return TryCand.Reason != NoCand;
+
+    if (LDSReadHazard && LDSReadHazard->prefersRead() &&
+        tryGreater(isDSRead(*TryCand.SU->getInstr()),
+                   isDSRead(*Cand.SU->getInstr()), TryCand, Cand,
+                   ResourceDemand))
       return TryCand.Reason != NoCand;
 
     // Avoid critical resource consumption and balance the schedule.

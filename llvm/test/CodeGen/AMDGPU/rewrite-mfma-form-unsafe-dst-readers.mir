@@ -48,8 +48,8 @@ body: |
   ; CHECK-NEXT: {{  $}}
   ; CHECK-NEXT: bb.3:
   ; CHECK-NEXT:   [[DEF1:%[0-9]+]]:vgpr_32 = IMPLICIT_DEF
-  ; CHECK-NEXT:   %v:vreg_128_align2 = COPY [[V_MFMA_F32_16X16X4F32_e64_]]
   ; CHECK-NEXT:   %b:areg_128_align2 = V_MFMA_F32_16X16X4F32_e64 [[V_MFMA_F32_16X16X4F32_e64_]].sub0, [[DEF1]], 0, 0, 0, 0, implicit $mode, implicit $exec
+  ; CHECK-NEXT:   %v:vreg_128_align2 = COPY [[V_MFMA_F32_16X16X4F32_e64_]]
   ; CHECK-NEXT:   [[DEF2:%[0-9]+]]:vreg_1024 = IMPLICIT_DEF
   ; CHECK-NEXT:   KILL [[DEF2]], %p1, %p2, %p3, %p4, %p5, %p6, %p7, %b, %v
   ; CHECK-NEXT:   S_ENDPGM 0

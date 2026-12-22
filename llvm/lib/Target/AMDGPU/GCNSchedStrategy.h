@@ -40,6 +40,7 @@ class SIMachineFunctionInfo;
 class SIRegisterInfo;
 class GCNSubtarget;
 class GCNSchedStage;
+class PlumbLDSReadHazardRecognizer;
 
 enum class GCNSchedStageID : unsigned {
   OccInitialSchedule = 0,
@@ -232,6 +233,8 @@ public:
 };
 
 class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
+  PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
+
 protected:
   bool tryCandidate(SchedCandidate &Cand, SchedCandidate &TryCand,
                     SchedBoundary *Zone) const override;

@@ -334,6 +334,12 @@ public:
   void EmitInstruction(MachineInstr *MI) override;
   HazardType getHazardType(SUnit *SU, int Stalls) override;
 
+  /// Wait states between an overlapping VALU def and use.
+  static int getVALUDataDepWaitStates(const MachineOperand &Def,
+                                      const MachineOperand &Use,
+                                      const GCNSubtarget &ST,
+                                      const TargetSchedModel &SchedModel);
+
   /// Returns the number of wait states until all hazards for \p MI are
   /// resolved. This is useful for scheduling heuristics that want
   /// cycle-accurate hazard information rather than just a boolean.  Unlike
