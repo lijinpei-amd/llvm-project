@@ -25,6 +25,10 @@
 
 namespace llvm {
 
+namespace AMDGPU {
+enum class SchedulingPhase;
+}
+
 struct VGPRThresholdParser : public cl::parser<unsigned> {
   VGPRThresholdParser(cl::Option &O) : cl::parser<unsigned>(O) {}
   bool parse(cl::Option &O, StringRef ArgName, StringRef Arg, unsigned &Value);
@@ -186,6 +190,8 @@ public:
 
   void initialize(ScheduleDAGMI *DAG) override;
 
+  virtual void addPostIGLPMutations(ScheduleDAGMI &DAG) const {}
+
   unsigned getTargetOccupancy() { return TargetOccupancy; }
 
   void setTargetOccupancy(unsigned Occ) { TargetOccupancy = Occ; }
@@ -232,6 +238,8 @@ protected:
 
 public:
   GCNPlumbSchedStrategy(const MachineSchedContext *C);
+
+  void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
 };
 
 /// The goal of this scheduling strategy is to maximize memory clause for a
@@ -390,6 +398,8 @@ class GCNScheduleDAGMILive final : public ScheduleDAGMILive {
 public:
   GCNScheduleDAGMILive(MachineSchedContext *C,
                        std::unique_ptr<MachineSchedStrategy> S);
+
+  void addIGLPMutations(AMDGPU::SchedulingPhase Phase);
 
   void schedule() override;
 

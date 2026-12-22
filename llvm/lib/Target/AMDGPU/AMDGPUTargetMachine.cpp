@@ -612,7 +612,7 @@ static ScheduleDAGInstrs *
 createGCNPlumbMachineScheduler(MachineSchedContext *C) {
   auto *DAG =
       new GCNScheduleDAGMILive(C, std::make_unique<GCNPlumbSchedStrategy>(C));
-  DAG->addMutation(createIGroupLPDAGMutation(AMDGPU::SchedulingPhase::Initial));
+  DAG->addIGLPMutations(AMDGPU::SchedulingPhase::Initial);
   return DAG;
 }
 

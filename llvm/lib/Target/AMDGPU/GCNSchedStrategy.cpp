@@ -29,6 +29,7 @@
 #include "GCNRegPressure.h"
 #include "GCNRematStrategy.h"
 #include "GCNRewriteMFMAForm.h"
+#include "SIInstrInfo.h"
 #include "SIMachineFunctionInfo.h"
 #include "Utils/AMDGPUBaseInfo.h"
 #include "llvm/ADT/BitVector.h"
@@ -884,9 +885,36 @@ bool GCNMaxILPSchedStrategy::tryCandidate(SchedCandidate &Cand,
   return false;
 }
 
+namespace {
+
+class PlumbMFMAOrderMutation : public ScheduleDAGMutation {
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    SUnit *PrevMFMA = nullptr;
+    for (SUnit &SU : DAG->SUnits) {
+      if (!SIInstrInfo::isMFMA(*SU.getInstr()))
+        continue;
+
+      if (PrevMFMA) {
+        // Keep the pass-count latency even if a data dependency exists.
+        SDep Dep(PrevMFMA, SDep::Barrier);
+        Dep.setLatency(PrevMFMA->Latency);
+        DAG->addEdge(&SU, Dep);
+      }
+      PrevMFMA = &SU;
+    }
+  }
+};
+
+} // namespace
+
 GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
     : GCNSchedStrategy(C) {
   SchedStages.push_back(GCNSchedStageID::ILPInitialSchedule);
+}
+
+void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
+  DAG.addMutation(std::make_unique<PlumbMFMAOrderMutation>());
 }
 
 bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
@@ -1129,6 +1157,11 @@ GCNScheduleDAGMILive::GCNScheduleDAGMILive(
       LLVM_DEBUG(dbgs() << "Allowing Occupancy drops to " << MinOccupancy
                         << ".\n");
   }
+}
+
+void GCNScheduleDAGMILive::addIGLPMutations(AMDGPU::SchedulingPhase Phase) {
+  addMutation(createIGroupLPDAGMutation(Phase));
+  static_cast<GCNSchedStrategy &>(*SchedImpl).addPostIGLPMutations(*this);
 }
 
 std::unique_ptr<GCNSchedStage>
@@ -1655,9 +1688,9 @@ bool GCNSchedStage::initGCNRegion() {
     SavedMutations.swap(DAG.Mutations);
     bool IsInitialStage = StageID == GCNSchedStageID::OccInitialSchedule ||
                           StageID == GCNSchedStageID::ILPInitialSchedule;
-    DAG.addMutation(createIGroupLPDAGMutation(
-        IsInitialStage ? AMDGPU::SchedulingPhase::Initial
-                       : AMDGPU::SchedulingPhase::PreRAReentry));
+    DAG.addIGLPMutations(IsInitialStage
+                             ? AMDGPU::SchedulingPhase::Initial
+                             : AMDGPU::SchedulingPhase::PreRAReentry);
   }
 
   return true;
