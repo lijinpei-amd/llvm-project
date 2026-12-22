@@ -5964,6 +5964,10 @@ bool llvm::getUnderlyingObjectsForCodeGen(const Value *V,
       if (!Visited.insert(V).second)
         continue;
       if (Operator::getOpcode(V) == Instruction::IntToPtr) {
+        // A masked LDS destination contributes no underlying object.
+        if (const auto *Cast = dyn_cast<IntToPtrInst>(V))
+          if (Cast->getAddressSpace() == 3 && Cast->getMetadata("amdgpu.lds.oob"))
+            continue;
         const Value *O =
           getUnderlyingObjectFromInt(cast<User>(V)->getOperand(0));
         if (O->getType()->isPointerTy()) {

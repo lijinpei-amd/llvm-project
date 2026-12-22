@@ -6,7 +6,8 @@ target triple = "amdgpu9.50-amd-amdhsa"
 define amdgpu_kernel void @masked_dma(ptr addrspace(8) %rsrc, ptr addrspace(3) %page, i1 %active) {
 ; CHECK-LABEL: define amdgpu_kernel void @masked_dma(
 ; CHECK-SAME: ptr addrspace(8) [[RSRC:%.*]], ptr addrspace(3) [[PAGE:%.*]], i1 [[ACTIVE:%.*]]) {
-; CHECK-NEXT:    [[TMP1:%.*]] = select i1 [[ACTIVE]], ptr addrspace(3) [[PAGE]], ptr addrspace(3) inttoptr (i32 2147483647 to ptr addrspace(3))
+; CHECK-NEXT:    [[LDS_OOB:%.*]] = inttoptr i32 2147483647 to ptr addrspace(3), !amdgpu.lds.oob [[META0:![0-9]+]]
+; CHECK-NEXT:    [[TMP1:%.*]] = select i1 [[ACTIVE]], ptr addrspace(3) [[PAGE]], ptr addrspace(3) [[LDS_OOB]]
 ; CHECK-NEXT:    call void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) [[RSRC]], ptr addrspace(3) [[TMP1]], i32 4, i32 0, i32 0, i32 0, i32 0)
 ; CHECK-NEXT:    ret void
 ;
@@ -14,3 +15,6 @@ define amdgpu_kernel void @masked_dma(ptr addrspace(8) %rsrc, ptr addrspace(3) %
   call void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) %rsrc, ptr addrspace(3) %dest, i32 4, i32 0, i32 0, i32 0, i32 0)
   ret void
 }
+;.
+; CHECK: [[META0]] = !{}
+;.

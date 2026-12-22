@@ -1620,6 +1620,15 @@ AliasResult BasicAAResult::aliasCheck(const Value *V1, LocationSize V1Size,
   V1 = V1->stripPointerCastsForAliasAnalysis();
   V2 = V2->stripPointerCastsForAliasAnalysis();
 
+  // A marked AMDGPU LDS destination does not access memory.
+  auto IsOOBLDS = [](const Value *V) {
+    const auto *Cast = dyn_cast<IntToPtrInst>(V);
+    return Cast && Cast->getAddressSpace() == 3 &&
+           Cast->getMetadata("amdgpu.lds.oob");
+  };
+  if (IsOOBLDS(V1) || IsOOBLDS(V2))
+    return AliasResult::NoAlias;
+
   // If V1 or V2 is undef, the result is NoAlias because we can always pick a
   // value for undef that aliases nothing in the program.
   if (isa<UndefValue>(V1) || isa<UndefValue>(V2))

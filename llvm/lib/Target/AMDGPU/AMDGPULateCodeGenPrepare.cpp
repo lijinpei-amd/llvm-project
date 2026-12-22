@@ -13,6 +13,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "AMDGPU.h"
+#include "AMDGPUInstrInfo.h"
 #include "AMDGPUMemoryUtils.h"
 #include "AMDGPUTargetMachine.h"
 #include "llvm/Analysis/AssumptionCache.h"
@@ -23,6 +24,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/InstVisitor.h"
 #include "llvm/IR/IntrinsicsAMDGPU.h"
+#include "llvm/IR/PatternMatch.h"
 #include "llvm/InitializePasses.h"
 #include "llvm/Transforms/Utils/Local.h"
 
@@ -63,6 +65,7 @@ public:
 
   bool canWidenScalarExtLoad(LoadInst &LI) const;
   bool visitLoadInst(LoadInst &LI);
+  bool markOOBLDSAddress(IntrinsicInst &II);
 };
 
 using ValueToValueMap = DenseMap<const Value *, Value *>;
@@ -215,11 +218,58 @@ bool AMDGPULateCodeGenPrepare::run() {
   for (auto &BB : reverse(F))
     for (Instruction &I : make_early_inc_range(reverse(BB))) {
       Changed |= !HasScalarSubwordLoads && visit(I);
+      if (ST.hasGFX950Insts())
+        if (auto *II = dyn_cast<IntrinsicInst>(&I))
+          Changed |= markOOBLDSAddress(*II);
       Changed |= LRO.optimizeLiveType(&I, DeadInsts);
     }
 
   RecursivelyDeleteTriviallyDeadInstructionsPermissive(DeadInsts);
   return Changed;
+}
+
+bool AMDGPULateCodeGenPrepare::markOOBLDSAddress(IntrinsicInst &II) {
+  const auto *Info = AMDGPU::lookupBufferIntrinsic(II.getIntrinsicID());
+  if (!Info || Info->Kind != AMDGPU::BufferKindLoadToLDS)
+    return false;
+
+  using namespace PatternMatch;
+  auto MarkSentinel = [&](Value *Ptr) -> Value * {
+    if (!match(Ptr, m_IntToPtr(m_SpecificInt(0x7fffffff))))
+      return Ptr;
+    if (const auto *Cast = dyn_cast<IntToPtrInst>(Ptr))
+      if (Cast->getMetadata("amdgpu.lds.oob"))
+        return Ptr;
+
+    // A constant expression cannot carry instruction metadata.
+    auto *Cast = new IntToPtrInst(cast<Operator>(Ptr)->getOperand(0),
+                                  Ptr->getType(), "lds.oob", II.getIterator());
+    Cast->setMetadata("amdgpu.lds.oob", MDNode::get(II.getContext(), {}));
+    return Cast;
+  };
+
+  unsigned PtrArg = *Info->getLDSPtrArg();
+  Value *Ptr = II.getArgOperand(PtrArg);
+  Value *NewPtr;
+  if (auto *Sel = dyn_cast<SelectInst>(Ptr)) {
+    Value *TruePtr = MarkSentinel(Sel->getTrueValue());
+    Value *FalsePtr = MarkSentinel(Sel->getFalseValue());
+    if (TruePtr == Sel->getTrueValue() && FalsePtr == Sel->getFalseValue())
+      return false;
+
+    auto *NewSel = cast<SelectInst>(Sel->clone());
+    NewSel->insertBefore(II.getIterator());
+    NewSel->setTrueValue(TruePtr);
+    NewSel->setFalseValue(FalsePtr);
+    NewPtr = NewSel;
+    DeadInsts.emplace_back(Sel);
+  } else {
+    NewPtr = MarkSentinel(Ptr);
+    if (NewPtr == Ptr)
+      return false;
+  }
+  II.setArgOperand(PtrArg, NewPtr);
+  return true;
 }
 
 Type *LiveRegOptimizer::calculateConvertType(Type *OriginalType) {
