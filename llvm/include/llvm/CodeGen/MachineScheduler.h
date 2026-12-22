@@ -169,6 +169,9 @@ public:
   // RegisterPassParser requires a (misnamed) FunctionPassCtor type.
   using FunctionPassCtor = ScheduleDAGCtor;
 
+  /// Return the -misched override, or nullptr for the target default.
+  LLVM_ABI static ScheduleDAGCtor getCommandLineOverride();
+
   LLVM_ABI static MachinePassRegistry<ScheduleDAGCtor> Registry;
 
   MachineSchedRegistry(const char *N, const char *D, ScheduleDAGCtor C)

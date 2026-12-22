@@ -239,6 +239,9 @@ protected:
 public:
   GCNPlumbSchedStrategy(const MachineSchedContext *C);
 
+  void initPolicy(MachineBasicBlock::iterator Begin,
+                  MachineBasicBlock::iterator End,
+                  unsigned NumRegionInstrs) override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
 };
 

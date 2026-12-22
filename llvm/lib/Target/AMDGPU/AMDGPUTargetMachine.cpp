@@ -1280,13 +1280,19 @@ GCNTargetMachine::createMachineScheduler(MachineSchedContext *C) const {
 
 ScheduleDAGInstrs *
 GCNTargetMachine::createPostMachineScheduler(MachineSchedContext *C) const {
-  if (useNoopPostScheduler(CLOpts, C->MF->getFunction()))
+  const Function &F = C->MF->getFunction();
+  const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
+  auto SchedOverride = MachineSchedRegistry::getCommandLineOverride();
+  bool UsePlumb = SchedOverride
+                      ? SchedOverride == createGCNPlumbMachineScheduler
+                      : !ST.enableSIScheduler() &&
+                            AMDGPU::getSchedStrategy(CLOpts, F) == "plumb";
+  if (UsePlumb || useNoopPostScheduler(CLOpts, F))
     return createGCNNoopPostMachineScheduler(C);
 
   ScheduleDAGMI *DAG =
       new GCNPostScheduleDAGMILive(C, std::make_unique<PostGenericScheduler>(C),
                                    /*RemoveKillFlags=*/true);
-  const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
   DAG->addMutation(createLoadClusterDAGMutation(DAG->TII));
   if (ST.shouldClusterStores())
     DAG->addMutation(createStoreClusterDAGMutation(DAG->TII));

@@ -470,6 +470,12 @@ static MachineSchedRegistry
 DefaultSchedRegistry("default", "Use the target's default scheduler choice.",
                      useDefaultMachineSched);
 
+MachineSchedRegistry::ScheduleDAGCtor
+MachineSchedRegistry::getCommandLineOverride() {
+  ScheduleDAGCtor Ctor = MachineSchedOpt;
+  return Ctor == useDefaultMachineSched ? nullptr : Ctor;
+}
+
 /// Decrement this iterator until reaching the top or a non-debug instr.
 static MachineBasicBlock::const_iterator
 priorNonDebug(MachineBasicBlock::const_iterator I,
@@ -512,9 +518,7 @@ nextIfDebug(MachineBasicBlock::iterator I,
 
 /// Instantiate a ScheduleDAGInstrs that will be owned by the caller.
 ScheduleDAGInstrs *MachineSchedulerImpl::createMachineScheduler() {
-  // Select the scheduler, or set the default.
-  MachineSchedRegistry::ScheduleDAGCtor Ctor = MachineSchedOpt;
-  if (Ctor != useDefaultMachineSched)
+  if (auto Ctor = MachineSchedRegistry::getCommandLineOverride())
     return Ctor(this);
 
   // Get the default scheduler set by the target for this function.

@@ -913,6 +913,14 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
   SchedStages.push_back(GCNSchedStageID::ILPInitialSchedule);
 }
 
+void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
+                                       MachineBasicBlock::iterator End,
+                                       unsigned NumRegionInstrs) {
+  GCNSchedStrategy::initPolicy(Begin, End, NumRegionInstrs);
+  RegionPolicy.OnlyTopDown = true;
+  RegionPolicy.OnlyBottomUp = false;
+}
+
 void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   DAG.addMutation(std::make_unique<PlumbMFMAOrderMutation>());
 }
