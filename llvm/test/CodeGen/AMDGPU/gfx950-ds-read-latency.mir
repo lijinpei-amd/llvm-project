@@ -1,0 +1,20 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched-print-dags \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s
+
+# CHECK-LABEL: ds_read_mfma:%bb.0
+# CHECK-LABEL: SU(0): {{.*}}DS_READ_B128_gfx9
+# CHECK: Latency{{ +}}: 16
+# CHECK: SU(1): Data Latency=16 Reg=%0
+# CHECK-LABEL: SU(1): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+
+---
+name: ds_read_mfma
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %0:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %1
+...

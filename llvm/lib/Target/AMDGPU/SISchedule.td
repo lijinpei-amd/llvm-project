@@ -19,6 +19,7 @@ def : PredicateProlog<[{
 def WriteBranch : SchedWrite;
 def WriteExport : SchedWrite;
 def WriteLDS    : SchedWrite;
+def WriteLDSRead : SchedWrite;
 def WriteSALU   : SchedWrite;
 def WriteSMEM   : SchedWrite;
 def WriteVMEM   : SchedWrite;
@@ -147,7 +148,7 @@ def MIReadVGPR : SchedReadVariant<[
 // guide. They may not be accurate.
 
 // The latency values are 1 / (operations / cycle) / 4.
-multiclass SICommonWriteRes {
+multiclass SICommonWriteRes<int MFMAReadAdvance = -4> {
 
   let RetireOOO = 1 in { // llvm-mca specific flag
   def : HWWriteRes<WriteBranch,  [HWBranch], 8>;
@@ -196,7 +197,7 @@ multiclass SICommonWriteRes {
   // bad scheduling of acc writes before that mfma. To avoid it we would
   // need to consume 2 or 4 more vgprs to be initialized before the acc
   // write sequence. Just assume worst case here.
-  def : ReadAdvance<MIMFMARead, -4>;
+  def : ReadAdvance<MIMFMARead, MFMAReadAdvance>;
 }
 
 def PredIsVGPR32Copy : SchedPredicate<[{TII->isVGPRCopy(*MI) && TII->getOpSize(*MI, 0) <= 32}]>;
@@ -313,7 +314,11 @@ def : InstRW<[Write8PassMAI,   MIMFMARead], (instregex "^V_SMFMAC_.32_32X32X")>;
 
 
 let SchedModel = SIDPGFX950FullSpeedModel in {
-defm : SICommonWriteRes;
+defm : SICommonWriteRes<0>;
+
+let RetireOOO = 1 in
+def : HWWriteRes<WriteLDSRead, [HWLGKM], 16>;
+def : InstRW<[WriteLDSRead], (instregex "^DS_READ")>;
 
 def : HWVALUWriteRes<WriteFloatFMA,    1>;
 def : HWVALUWriteRes<WriteDouble,      1>;

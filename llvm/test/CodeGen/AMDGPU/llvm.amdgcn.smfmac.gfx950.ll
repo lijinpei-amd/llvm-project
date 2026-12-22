@@ -229,10 +229,6 @@ define <4 x float> @test_smfmac_f32_16x16x64_f16__sgpr(<8 x half> inreg %arg0, <
 ; SDAG-LABEL: test_smfmac_f32_16x16x64_f16__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -245,6 +241,10 @@ define <4 x float> @test_smfmac_f32_16x16x64_f16__sgpr(<8 x half> inreg %arg0, <
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_16x16x64_f16 v[0:3], v[14:17], v[6:13], v4
@@ -274,10 +274,6 @@ define <4 x float> @test_smfmac_f32_16x16x64_f16__sgpr(<8 x half> inreg %arg0, <
 ; SDAG-VGPR-LABEL: test_smfmac_f32_16x16x64_f16__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -290,6 +286,10 @@ define <4 x float> @test_smfmac_f32_16x16x64_f16__sgpr(<8 x half> inreg %arg0, <
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_16x16x64_f16 v[0:3], v[14:17], v[6:13], v4
@@ -652,10 +652,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; SDAG-LABEL: test_smfmac_f32_32x32x32_f16__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -667,6 +663,7 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -692,6 +689,9 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_32x32x32_f16 v[0:15], v[26:29], v[18:25], v16
@@ -700,8 +700,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; GISEL-LABEL: test_smfmac_f32_32x32x32_f16__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -713,6 +711,8 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -741,10 +741,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; SDAG-VGPR-LABEL: test_smfmac_f32_32x32x32_f16__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -756,6 +752,7 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -781,6 +778,9 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_32x32x32_f16 v[0:15], v[26:29], v[18:25], v16
@@ -800,8 +800,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -818,7 +816,9 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -831,7 +831,7 @@ define <16 x float> @test_smfmac_f32_32x32x32_f16__sgpr(<8 x half> inreg %arg0, 
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_f32_32x32x32_f16 v[0:15], v[24:27], v[16:23], v28
@@ -1072,10 +1072,6 @@ define <4 x float> @test_smfmac_f32_16x16x64_bf16__sgpr(<8 x bfloat> inreg %arg0
 ; SDAG-LABEL: test_smfmac_f32_16x16x64_bf16__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -1088,6 +1084,10 @@ define <4 x float> @test_smfmac_f32_16x16x64_bf16__sgpr(<8 x bfloat> inreg %arg0
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_16x16x64_bf16 v[0:3], v[14:17], v[6:13], v4
@@ -1117,10 +1117,6 @@ define <4 x float> @test_smfmac_f32_16x16x64_bf16__sgpr(<8 x bfloat> inreg %arg0
 ; SDAG-VGPR-LABEL: test_smfmac_f32_16x16x64_bf16__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -1133,6 +1129,10 @@ define <4 x float> @test_smfmac_f32_16x16x64_bf16__sgpr(<8 x bfloat> inreg %arg0
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_16x16x64_bf16 v[0:3], v[14:17], v[6:13], v4
@@ -1495,10 +1495,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_32x32x32_bf16__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -1510,6 +1506,7 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -1535,6 +1532,9 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_32x32x32_bf16 v[0:15], v[26:29], v[18:25], v16
@@ -1543,8 +1543,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; GISEL-LABEL: test_smfmac_f32_32x32x32_bf16__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -1556,6 +1554,8 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -1584,10 +1584,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_32x32x32_bf16__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -1599,6 +1595,7 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -1624,6 +1621,9 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_32x32x32_bf16 v[0:15], v[26:29], v[18:25], v16
@@ -1643,8 +1643,6 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -1661,7 +1659,9 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -1674,7 +1674,7 @@ define <16 x float> @test_smfmac_f32_32x32x32_bf16__sgpr(<8 x bfloat> inreg %arg
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_f32_32x32x32_bf16 v[0:15], v[24:27], v[16:23], v28
@@ -1929,10 +1929,6 @@ define <4 x i32> @test_smfmac_i32_16x16x128_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-LABEL: test_smfmac_i32_16x16x128_i8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -1945,6 +1941,10 @@ define <4 x i32> @test_smfmac_i32_16x16x128_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_i32_16x16x128_i8 v[0:3], v[14:17], v[6:13], v4
@@ -1974,10 +1974,6 @@ define <4 x i32> @test_smfmac_i32_16x16x128_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-VGPR-LABEL: test_smfmac_i32_16x16x128_i8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -1990,6 +1986,10 @@ define <4 x i32> @test_smfmac_i32_16x16x128_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_i32_16x16x128_i8 v[0:3], v[14:17], v[6:13], v4
@@ -2364,10 +2364,6 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-LABEL: test_smfmac_i32_32x32x64_i8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -2379,6 +2375,7 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -2404,6 +2401,9 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_i32_32x32x64_i8 v[0:15], v[26:29], v[18:25], v16
@@ -2412,8 +2412,6 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; GISEL-LABEL: test_smfmac_i32_32x32x64_i8__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -2425,6 +2423,8 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -2453,10 +2453,6 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-VGPR-LABEL: test_smfmac_i32_32x32x64_i8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -2468,6 +2464,7 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -2493,6 +2490,9 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_i32_32x32x64_i8 v[0:15], v[26:29], v[18:25], v16
@@ -2512,8 +2512,6 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -2530,7 +2528,9 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -2543,7 +2543,7 @@ define <16 x i32> @test_smfmac_i32_32x32x64_i8__sgpr(<4 x i32> inreg %arg0, <8 x
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_i32_32x32x64_i8 v[0:15], v[24:27], v[16:23], v28
@@ -2798,10 +2798,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_16x16x128_bf8_bf8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -2814,6 +2810,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_16x16x128_bf8_bf8 v[0:3], v[14:17], v[6:13], v4
@@ -2843,10 +2843,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_16x16x128_bf8_bf8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -2859,6 +2855,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_16x16x128_bf8_bf8 v[0:3], v[14:17], v[6:13], v4
@@ -3119,10 +3119,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_16x16x128_bf8_fp8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -3135,6 +3131,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_16x16x128_bf8_fp8 v[0:3], v[14:17], v[6:13], v4
@@ -3164,10 +3164,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_16x16x128_bf8_fp8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -3180,6 +3176,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_16x16x128_bf8_fp8 v[0:3], v[14:17], v[6:13], v4
@@ -3440,10 +3440,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_16x16x128_fp8_bf8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -3456,6 +3452,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_16x16x128_fp8_bf8 v[0:3], v[14:17], v[6:13], v4
@@ -3485,10 +3485,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_16x16x128_fp8_bf8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -3501,6 +3497,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_16x16x128_fp8_bf8 v[0:3], v[14:17], v[6:13], v4
@@ -3761,10 +3761,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_16x16x128_fp8_fp8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s18
@@ -3777,6 +3773,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_16x16x128_fp8_fp8 v[0:3], v[14:17], v[6:13], v4
@@ -3806,10 +3806,6 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_16x16x128_fp8_fp8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v6, s16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v7, s17
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v8, s18
@@ -3822,6 +3818,10 @@ define <4 x float> @test_smfmac_f32_16x16x128_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v2, s26
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v3, s27
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v14, s0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v15, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v17, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_16x16x128_fp8_fp8 v[0:3], v[14:17], v[6:13], v4
@@ -4196,10 +4196,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_32x32x64_bf8_bf8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -4211,6 +4207,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -4236,6 +4233,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_32x32x64_bf8_bf8 v[0:15], v[26:29], v[18:25], v16
@@ -4244,8 +4244,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-LABEL: test_smfmac_f32_32x32x64_bf8_bf8__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -4257,6 +4255,8 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -4285,10 +4285,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_32x32x64_bf8_bf8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -4300,6 +4296,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -4325,6 +4322,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_32x32x64_bf8_bf8 v[0:15], v[26:29], v[18:25], v16
@@ -4344,8 +4344,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -4362,7 +4360,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -4375,7 +4375,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_f32_32x32x64_bf8_bf8 v[0:15], v[24:27], v[16:23], v28
@@ -4744,10 +4744,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_32x32x64_bf8_fp8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -4759,6 +4755,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -4784,6 +4781,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_32x32x64_bf8_fp8 v[0:15], v[26:29], v[18:25], v16
@@ -4792,8 +4792,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-LABEL: test_smfmac_f32_32x32x64_bf8_fp8__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -4805,6 +4803,8 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -4833,10 +4833,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_32x32x64_bf8_fp8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -4848,6 +4844,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -4873,6 +4870,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_32x32x64_bf8_fp8 v[0:15], v[26:29], v[18:25], v16
@@ -4892,8 +4892,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -4910,7 +4908,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -4923,7 +4923,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_bf8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_f32_32x32x64_bf8_fp8 v[0:15], v[24:27], v[16:23], v28
@@ -5292,10 +5292,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_32x32x64_fp8_bf8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -5307,6 +5303,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -5332,6 +5329,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_32x32x64_fp8_bf8 v[0:15], v[26:29], v[18:25], v16
@@ -5340,8 +5340,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-LABEL: test_smfmac_f32_32x32x64_fp8_bf8__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -5353,6 +5351,8 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -5381,10 +5381,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_32x32x64_fp8_bf8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -5396,6 +5392,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -5421,6 +5418,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_32x32x64_fp8_bf8 v[0:15], v[26:29], v[18:25], v16
@@ -5440,8 +5440,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -5458,7 +5456,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -5471,7 +5471,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_bf8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_f32_32x32x64_fp8_bf8 v[0:15], v[24:27], v[16:23], v28
@@ -5840,10 +5840,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-LABEL: test_smfmac_f32_32x32x64_fp8_fp8__sgpr:
 ; SDAG:       ; %bb.0:
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-NEXT:    v_readfirstlane_b32 s5, v8
@@ -5855,6 +5851,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-NEXT:    v_mov_b32_e32 v1, s25
@@ -5880,6 +5877,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    s_nop 1
 ; SDAG-NEXT:    v_smfmac_f32_32x32x64_fp8_fp8 v[0:15], v[26:29], v[18:25], v16
@@ -5888,8 +5888,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-LABEL: test_smfmac_f32_32x32x64_fp8_fp8__sgpr:
 ; GISEL:       ; %bb.0:
 ; GISEL-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_readfirstlane_b32 s4, v0
 ; GISEL-NEXT:    v_readfirstlane_b32 s5, v1
 ; GISEL-NEXT:    v_readfirstlane_b32 s6, v2
@@ -5901,6 +5899,8 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-NEXT:    v_readfirstlane_b32 s12, v8
 ; GISEL-NEXT:    v_readfirstlane_b32 s13, v9
 ; GISEL-NEXT:    v_readfirstlane_b32 s14, v10
+; GISEL-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -5929,10 +5929,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-LABEL: test_smfmac_f32_32x32x64_fp8_fp8__sgpr:
 ; SDAG-VGPR:       ; %bb.0:
 ; SDAG-VGPR-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
-; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, v10
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s4, v9
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s5, v8
@@ -5944,6 +5940,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s11, v2
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s12, v1
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s13, v0
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v26, s0
 ; SDAG-VGPR-NEXT:    v_readfirstlane_b32 s0, v16
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v0, s24
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v1, s25
@@ -5969,6 +5966,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v23, s21
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v24, s22
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v25, s23
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v27, s1
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v28, s2
+; SDAG-VGPR-NEXT:    v_mov_b32_e32 v29, s3
 ; SDAG-VGPR-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-VGPR-NEXT:    s_nop 1
 ; SDAG-VGPR-NEXT:    v_smfmac_f32_32x32x64_fp8_fp8 v[0:15], v[26:29], v[18:25], v16
@@ -5988,8 +5988,6 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s49, 5
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s50, 6
 ; GISEL-VGPR-NEXT:    v_writelane_b32 v29, s51, 7
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
-; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    s_mov_b32 s36, s24
 ; GISEL-VGPR-NEXT:    s_mov_b32 s37, s25
 ; GISEL-VGPR-NEXT:    s_mov_b32 s38, s26
@@ -6006,7 +6004,9 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s49, v7
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s50, v8
 ; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s51, v9
-; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s0, v10
+; GISEL-VGPR-NEXT:    v_readfirstlane_b32 s4, v10
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[26:27], s[2:3]
+; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[24:25], s[0:1]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[16:17], s[16:17]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[18:19], s[18:19]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[20:21], s[20:21]
@@ -6019,7 +6019,7 @@ define <16 x float> @test_smfmac_f32_32x32x64_fp8_fp8__sgpr(<4 x i32> inreg %arg
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[10:11], s[46:47]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[12:13], s[48:49]
 ; GISEL-VGPR-NEXT:    v_mov_b64_e32 v[14:15], s[50:51]
-; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s0
+; GISEL-VGPR-NEXT:    v_mov_b32_e32 v28, s4
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s51, v29, 7
 ; GISEL-VGPR-NEXT:    v_readlane_b32 s50, v29, 6
 ; GISEL-VGPR-NEXT:    v_smfmac_f32_32x32x64_fp8_fp8 v[0:15], v[24:27], v[16:23], v28

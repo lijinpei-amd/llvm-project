@@ -1817,12 +1817,6 @@ define <4 x float> @test_mfma_scale_f32_16x16x128_f8f6f4_0_0_sgprs(<8 x i32> inr
 ; SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
 ; SDAG-NEXT:    v_mov_b32_e32 v16, s0
 ; SDAG-NEXT:    v_mov_b32_e32 v17, s1
-; SDAG-NEXT:    v_mov_b32_e32 v18, s2
-; SDAG-NEXT:    v_mov_b32_e32 v19, s3
-; SDAG-NEXT:    v_mov_b32_e32 v20, s16
-; SDAG-NEXT:    v_mov_b32_e32 v21, s17
-; SDAG-NEXT:    v_mov_b32_e32 v22, s18
-; SDAG-NEXT:    v_mov_b32_e32 v23, s19
 ; SDAG-NEXT:    v_readfirstlane_b32 s0, v1
 ; SDAG-NEXT:    v_readfirstlane_b32 s1, v0
 ; SDAG-NEXT:    v_mov_b32_e32 v8, s20
@@ -1833,6 +1827,12 @@ define <4 x float> @test_mfma_scale_f32_16x16x128_f8f6f4_0_0_sgprs(<8 x i32> inr
 ; SDAG-NEXT:    v_mov_b32_e32 v13, s25
 ; SDAG-NEXT:    v_mov_b32_e32 v14, s26
 ; SDAG-NEXT:    v_mov_b32_e32 v15, s27
+; SDAG-NEXT:    v_mov_b32_e32 v18, s2
+; SDAG-NEXT:    v_mov_b32_e32 v19, s3
+; SDAG-NEXT:    v_mov_b32_e32 v20, s16
+; SDAG-NEXT:    v_mov_b32_e32 v21, s17
+; SDAG-NEXT:    v_mov_b32_e32 v22, s18
+; SDAG-NEXT:    v_mov_b32_e32 v23, s19
 ; SDAG-NEXT:    v_mov_b32_e32 v4, s28
 ; SDAG-NEXT:    v_mov_b32_e32 v5, s29
 ; SDAG-NEXT:    v_mov_b32_e32 v6, s1
@@ -1854,12 +1854,12 @@ define <4 x float> @test_mfma_scale_f32_16x16x128_f8f6f4_0_0_sgprs(<8 x i32> inr
 ; GISEL-NEXT:    s_mov_b32 s13, s1
 ; GISEL-NEXT:    s_mov_b32 s14, s2
 ; GISEL-NEXT:    s_mov_b32 s15, s3
+; GISEL-NEXT:    v_readfirstlane_b32 s30, v0
+; GISEL-NEXT:    v_readfirstlane_b32 s31, v1
 ; GISEL-NEXT:    v_mov_b64_e32 v[4:5], s[12:13]
 ; GISEL-NEXT:    v_mov_b64_e32 v[6:7], s[14:15]
 ; GISEL-NEXT:    v_mov_b64_e32 v[8:9], s[16:17]
 ; GISEL-NEXT:    v_mov_b64_e32 v[10:11], s[18:19]
-; GISEL-NEXT:    v_readfirstlane_b32 s30, v0
-; GISEL-NEXT:    v_readfirstlane_b32 s31, v1
 ; GISEL-NEXT:    v_mov_b64_e32 v[12:13], s[20:21]
 ; GISEL-NEXT:    v_mov_b64_e32 v[14:15], s[22:23]
 ; GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[24:25]
@@ -1880,12 +1880,6 @@ define <4 x float> @test_mfma_scale_f32_16x16x128_f8f6f4_0_0_sgprs(<8 x i32> inr
 ; AGPR-SDAG-NEXT:    s_waitcnt vmcnt(0) expcnt(0) lgkmcnt(0)
 ; AGPR-SDAG-NEXT:    v_mov_b32_e32 v12, s0
 ; AGPR-SDAG-NEXT:    v_mov_b32_e32 v13, s1
-; AGPR-SDAG-NEXT:    v_mov_b32_e32 v14, s2
-; AGPR-SDAG-NEXT:    v_mov_b32_e32 v15, s3
-; AGPR-SDAG-NEXT:    v_mov_b32_e32 v16, s16
-; AGPR-SDAG-NEXT:    v_mov_b32_e32 v17, s17
-; AGPR-SDAG-NEXT:    v_mov_b32_e32 v18, s18
-; AGPR-SDAG-NEXT:    v_mov_b32_e32 v19, s19
 ; AGPR-SDAG-NEXT:    v_readfirstlane_b32 s0, v1
 ; AGPR-SDAG-NEXT:    v_readfirstlane_b32 s1, v0
 ; AGPR-SDAG-NEXT:    v_mov_b32_e32 v4, s20
@@ -1896,6 +1890,12 @@ define <4 x float> @test_mfma_scale_f32_16x16x128_f8f6f4_0_0_sgprs(<8 x i32> inr
 ; AGPR-SDAG-NEXT:    v_mov_b32_e32 v9, s25
 ; AGPR-SDAG-NEXT:    v_mov_b32_e32 v10, s26
 ; AGPR-SDAG-NEXT:    v_mov_b32_e32 v11, s27
+; AGPR-SDAG-NEXT:    v_mov_b32_e32 v14, s2
+; AGPR-SDAG-NEXT:    v_mov_b32_e32 v15, s3
+; AGPR-SDAG-NEXT:    v_mov_b32_e32 v16, s16
+; AGPR-SDAG-NEXT:    v_mov_b32_e32 v17, s17
+; AGPR-SDAG-NEXT:    v_mov_b32_e32 v18, s18
+; AGPR-SDAG-NEXT:    v_mov_b32_e32 v19, s19
 ; AGPR-SDAG-NEXT:    v_accvgpr_write_b32 a0, s28
 ; AGPR-SDAG-NEXT:    v_accvgpr_write_b32 a1, s29
 ; AGPR-SDAG-NEXT:    v_accvgpr_write_b32 a2, s1
@@ -1916,12 +1916,12 @@ define <4 x float> @test_mfma_scale_f32_16x16x128_f8f6f4_0_0_sgprs(<8 x i32> inr
 ; AGPR-GISEL-NEXT:    s_mov_b32 s13, s1
 ; AGPR-GISEL-NEXT:    s_mov_b32 s14, s2
 ; AGPR-GISEL-NEXT:    s_mov_b32 s15, s3
+; AGPR-GISEL-NEXT:    v_readfirstlane_b32 s0, v0
+; AGPR-GISEL-NEXT:    v_readfirstlane_b32 s1, v1
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[4:5], s[12:13]
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[6:7], s[14:15]
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[8:9], s[16:17]
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[10:11], s[18:19]
-; AGPR-GISEL-NEXT:    v_readfirstlane_b32 s0, v0
-; AGPR-GISEL-NEXT:    v_readfirstlane_b32 s1, v1
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[12:13], s[20:21]
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[14:15], s[22:23]
 ; AGPR-GISEL-NEXT:    v_mov_b64_e32 v[16:17], s[24:25]

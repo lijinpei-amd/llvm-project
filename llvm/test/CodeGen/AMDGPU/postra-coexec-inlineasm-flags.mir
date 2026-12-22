@@ -10,7 +10,7 @@ name: encoded_read
 body: |
   ; CHECK-LABEL: encoded_read:%bb.0
   ; CHECK: SU(0): {{.*}}DS_READ_B32_vi_gfx9
-  ; CHECK: SU(1): Data Latency=5 Reg=$vgpr2
+  ; CHECK: SU(1): Data Latency=16 Reg=$vgpr2
   bb.0:
     liveins: $vgpr0, $exec
     $vgpr2 = DS_READ_B32_vi_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s32), addrspace 3)
@@ -23,7 +23,7 @@ name: missing_mmo
 body: |
   ; CHECK-LABEL: missing_mmo:%bb.0
   ; CHECK: SU(0): {{.*}}DS_READ_B32_gfx9
-  ; CHECK: SU(1): Data Latency=5 Reg=$vgpr2
+  ; CHECK: SU(1): Data Latency=16 Reg=$vgpr2
   bb.0:
     liveins: $vgpr0, $exec
     $vgpr2 = DS_READ_B32_gfx9 $vgpr0, 0, 0, implicit $exec
