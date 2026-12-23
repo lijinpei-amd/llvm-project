@@ -951,6 +951,11 @@ static cl::opt<bool> PlumbLDSWaitSlots(
     "amdgpu-plumb-lds-wait-slots", cl::Hidden, cl::init(false),
     cl::desc("Place gfx950 LDS read waits in empty Plumb issue cycles"));
 
+static cl::opt<unsigned> PlumbLDSReadSlack(
+    "amdgpu-plumb-lds-read-slack", cl::Hidden, cl::init(0),
+    cl::desc("Keep gfx950 LDS reads inside MFMA issue windows in Plumb while "
+             "the first dependent MFMA is at least this many MFMAs away"));
+
 static constexpr unsigned ClocksPerSchedCycle = 4;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
 
@@ -1071,6 +1076,10 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   unsigned MFMAReadReady = 0;
   unsigned LDSFree = 0;
   unsigned PreferredReads = 0;
+  unsigned WindowEnd = 0;
+  unsigned NumIssuedMFMAs = 0;
+  SmallVector<const SUnit *> MFMAs;
+  DenseMap<const SUnit *, unsigned> FirstMFMAUser;
 
   static unsigned getReadServiceCycles(StringRef Opcode) {
     if (Opcode.contains("B128") || Opcode.contains("READ2_B64") ||
@@ -1109,11 +1118,55 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
                LDSFIFOSize;
   }
 
+  void findFirstMFMAUsers(const ScheduleDAGMI &DAG) {
+    for (const SUnit &SU : DAG.SUnits)
+      if (SIInstrInfo::isMFMA(*SU.getInstr()))
+        MFMAs.push_back(&SU);
+
+    constexpr unsigned None = std::numeric_limits<unsigned>::max();
+    SmallVector<unsigned> First(DAG.SUnits.size(), None);
+    unsigned NextMFMA = MFMAs.size();
+    for (const SUnit &SU : reverse(DAG.SUnits)) {
+      unsigned &User = First[SU.NodeNum];
+      if (SIInstrInfo::isMFMA(*SU.getInstr())) {
+        User = --NextMFMA;
+        continue;
+      }
+      for (const SDep &Succ : SU.Succs) {
+        const SUnit *S = Succ.getSUnit();
+        if (!S->isBoundaryNode() && !Succ.isWeak())
+          User =
+              std::min(User, S->NodeNum > SU.NodeNum ? First[S->NodeNum] : 0);
+      }
+      if (User != None && isDSRead(*SU.getInstr()))
+        FirstMFMAUser[&SU] = User;
+    }
+  }
+
+  /// A read outside the MFMA issue window delays the next MFMA unless that MFMA
+  /// is only waiting for latency.
+  bool shouldWaitForMFMA(const SUnit *SU, unsigned AtCycle) const {
+    if (!NumIssuedMFMAs || NumIssuedMFMAs == MFMAs.size() ||
+        AtCycle < WindowEnd)
+      return false;
+    auto It = FirstMFMAUser.find(SU);
+    if (It == FirstMFMAUser.end() ||
+        It->second < NumIssuedMFMAs + PlumbLDSReadSlack)
+      return false;
+    const SUnit *Next = MFMAs[NumIssuedMFMAs];
+    return Next->NumPredsLeft ||
+           Next->TopReadyCycle * ClockCyclesPerSchedCycle <=
+               AtCycle + ClockCyclesPerSchedCycle;
+  }
+
 public:
   PlumbLDSReadHazardRecognizer(const SIInstrInfo &TII,
-                              const GCNHazardRecognizer &CoExecHazard)
+                              const GCNHazardRecognizer &CoExecHazard,
+                              const ScheduleDAGMI &DAG)
       : TII(TII), CoExecHazard(CoExecHazard) {
     MaxLookAhead = divideCeil(LDSReturnLatency + 16, ClockCyclesPerSchedCycle);
+    if (PlumbLDSReadSlack)
+      findFirstMFMAUsers(DAG);
   }
 
   bool prefersRead() const { return PreferredReads != 0; }
@@ -1126,7 +1179,10 @@ public:
         SIInstrInfo::mayWriteLDSThroughDMA(MI))
       return AtCycle < std::max(VALUReadReady, MFMAReadReady) ? Hazard
                                                               : NoHazard;
-    return isDSRead(MI) && !canIssueRead(AtCycle) ? Hazard : NoHazard;
+    return isDSRead(MI) &&
+                   (!canIssueRead(AtCycle) || shouldWaitForMFMA(SU, AtCycle))
+               ? Hazard
+               : NoHazard;
   }
 
   void EmitInstruction(SUnit *SU) override {
@@ -1158,8 +1214,11 @@ public:
     // Fill a blocked issue slot before the first preferred read.
     if (PreferredReads && (PreferredReads == 1 || canIssueRead(Cycle)))
       PreferredReads = 0;
-    if (IsMFMA)
+    if (IsMFMA) {
       MFMAReadReady = Cycle + 8;
+      WindowEnd = Cycle + SU->Latency * ClockCyclesPerSchedCycle;
+      ++NumIssuedMFMAs;
+    }
   }
 
   void AdvanceCycle() override {
@@ -1170,6 +1229,7 @@ public:
   void Reset() override {
     Reads.clear();
     Cycle = VALUReadReady = MFMAReadReady = LDSFree = PreferredReads = 0;
+    WindowEnd = NumIssuedMFMAs = 0;
   }
 };
 
@@ -1202,7 +1262,7 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   LDSReadHazard = nullptr;
   if (PlumbLDSReadIssue && ST.hasGFX950Insts()) {
     auto Recognizer = std::make_unique<PlumbLDSReadHazardRecognizer>(
-        *ST.getInstrInfo(), *CoExecHazard);
+        *ST.getInstrInfo(), *CoExecHazard, *DAG);
     LDSReadHazard = Recognizer.get();
     auto Multi = std::make_unique<MultiHazardRecognizer>();
     Multi->AddHazardRecognizer(std::move(Top.HazardRec));
