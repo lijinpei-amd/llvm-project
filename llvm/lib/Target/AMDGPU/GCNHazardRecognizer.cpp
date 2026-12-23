@@ -114,6 +114,7 @@ void GCNHazardRecognizer::schedulerReset() {
              << CyclesUntilTRANS << ", VALU=" << CyclesUntilVALU << "\n";
   });
   CurrentCoExecStage = std::nullopt;
+  EmittedUnpackedVALU = false;
   CyclesUntilTRANS = 0;
   CyclesUntilVALU = 0;
   ActiveCoExecInfo = AMDGPU::CoExecInfo();
@@ -333,6 +334,8 @@ GCNHazardRecognizer::checkWMMACoexecSlot(const MachineInstr &MI) const {
     return 0;
 
   unsigned Stage = *CurrentCoExecStage;
+  if (schedulesAsUnpackedVALU(MI))
+    return 0;
   AMDGPU::CoExecMaskT InstMask = getCoExecMaskForMI(MI, TII);
   unsigned StallCycles = ActiveCoExecInfo.getStallCycles(InstMask, Stage);
 
@@ -390,7 +393,21 @@ GCNHazardRecognizer::checkMultiShadowHazard(const MachineInstr &MI) const {
          ActiveCoExecInfo.getStallCycles(InstMask, LookAheadStage);
 }
 
+bool GCNHazardRecognizer::schedulesAsUnpackedVALU(const MachineInstr &MI) const {
+  using AMDGPU::CoExecMask;
+  if (Mode != OperatingMode::Plumb || !ST.hasGFX950Insts() ||
+      !CurrentCoExecStage || MI.getOpcode() == AMDGPU::V_PK_MOV_B32 ||
+      getCoExecMaskForMI(MI, TII) != CoExecMask::PK_F32)
+    return false;
+
+  unsigned Stage = *CurrentCoExecStage;
+  return ActiveCoExecInfo.canCoExec(CoExecMask::VALU, Stage) &&
+         ActiveCoExecInfo.canCoExec(CoExecMask::VALU, Stage + 1) &&
+         !ActiveCoExecInfo.canCoExec(CoExecMask::PK_F32, Stage + 1);
+}
+
 void GCNHazardRecognizer::schedulerEmitInstruction(MachineInstr *MI) {
+  EmittedUnpackedVALU = schedulesAsUnpackedVALU(*MI);
   LLVM_DEBUG({
     bool InWindow = CurrentCoExecStage.has_value();
     bool HasActiveState =

@@ -1063,6 +1063,7 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   };
 
   const SIInstrInfo &TII;
+  const GCNHazardRecognizer &CoExecHazard;
   SmallVector<ReadTiming, MaxReadsInFlight> Reads;
   unsigned Cycle = 0;
   unsigned VALUReadReady = 0;
@@ -1108,7 +1109,9 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   }
 
 public:
-  explicit PlumbLDSReadHazardRecognizer(const SIInstrInfo &TII) : TII(TII) {
+  PlumbLDSReadHazardRecognizer(const SIInstrInfo &TII,
+                              const GCNHazardRecognizer &CoExecHazard)
+      : TII(TII), CoExecHazard(CoExecHazard) {
     MaxLookAhead = divideCeil(LDSReturnLatency + 16, ClockCyclesPerSchedCycle);
   }
 
@@ -1140,6 +1143,8 @@ public:
     if (!IsMFMA && SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false)) {
       VALUReadReady = Cycle + getVALUIssueCycles(TII.getName(MI.getOpcode())) +
                       VALUToLDSGap;
+      if (CoExecHazard.emittedUnpackedVALU())
+        VALUReadReady += ClockCyclesPerSchedCycle;
       PreferredReads = 2;
       return;
     }
@@ -1173,9 +1178,13 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
-  if (GCNHazardRecognizer::supportsCoExecWindowModel(ST))
-    Top.HazardRec = std::make_unique<GCNHazardRecognizer>(
-        DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
+  CoExecHazard = nullptr;
+  if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
+    auto Recognizer = std::make_unique<GCNHazardRecognizer>(
+        DAG->MF, GCNHazardRecognizer::OperatingMode::Plumb);
+    CoExecHazard = Recognizer.get();
+    Top.HazardRec = std::move(Recognizer);
+  }
 
   LGKMCycles.clear();
   ReadIndex.clear();
@@ -1186,8 +1195,8 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
 
   LDSReadHazard = nullptr;
   if (PlumbLDSReadIssue && ST.hasGFX950Insts()) {
-    auto Recognizer =
-        std::make_unique<PlumbLDSReadHazardRecognizer>(*ST.getInstrInfo());
+    auto Recognizer = std::make_unique<PlumbLDSReadHazardRecognizer>(
+        *ST.getInstrInfo(), *CoExecHazard);
     LDSReadHazard = Recognizer.get();
     auto Multi = std::make_unique<MultiHazardRecognizer>();
     Multi->AddHazardRecognizer(std::move(Top.HazardRec));
@@ -1275,6 +1284,10 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   if (PlaceLDSWaits)
     placeLDSWait(SU);
   GCNSchedStrategy::schedNode(SU, IsTopNode);
+  if (CoExecHazard && CoExecHazard->emittedUnpackedVALU()) {
+    ++SU->TopReadyCycle;
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+  }
   NextFreeCycle = Top.getCurrCycle();
 }
 
@@ -1339,6 +1352,13 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
         tryGreater(isDSRead(*TryCand.SU->getInstr()),
                    isDSRead(*Cand.SU->getInstr()), TryCand, Cand,
                    ResourceDemand))
+      return TryCand.Reason != NoCand;
+
+    if (CoExecHazard && TryCand.SU->TopReadyCycle <= Zone->getCurrCycle() &&
+        Cand.SU->TopReadyCycle <= Zone->getCurrCycle() &&
+        tryLess(CoExecHazard->schedulesAsUnpackedVALU(*TryCand.SU->getInstr()),
+                CoExecHazard->schedulesAsUnpackedVALU(*Cand.SU->getInstr()),
+                TryCand, Cand, ResourceDemand))
       return TryCand.Reason != NoCand;
 
     // Avoid critical resource consumption and balance the schedule.

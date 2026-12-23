@@ -1,0 +1,32 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -debug-only=gcn-hazard-recognizer -filetype=null %s 2>&1 | FileCheck %s
+
+# CHECK-LABEL: PreRA hazard recognizer: two_unpacked_issue_slots
+# CHECK: Stage 2{{.*}}Emit [PK_F32]: %p0:{{.*}}V_PK_MUL_F32
+# CHECK: Stage 4{{.*}}Emit [PK_F32]: %p1:{{.*}}V_PK_ADD_F32
+# CHECK: Stage 7{{.*}}Emit [PK_F32]: %p2:{{.*}}V_PK_MUL_F32
+
+# CHECK-LABEL: PreRA hazard recognizer: prefer_single_valu
+# CHECK: Stage 2{{.*}}Emit [VALU]: %v:{{.*}}V_ADD_F32_e32
+# CHECK: Stage 3{{.*}}Emit [PK_F32]: %p:{{.*}}V_PK_MUL_F32
+
+---
+name: two_unpacked_issue_slots
+body: |
+  bb.0:
+    %m:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %a:vreg_128_align2, undef %b:vreg_128_align2, undef %c:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %p0:vreg_64_align2 = V_PK_MUL_F32 8, undef %x:vreg_64_align2, 8, undef %y:vreg_64_align2, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    %p1:vreg_64_align2 = V_PK_ADD_F32 8, undef %x, 8, undef %y, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    %p2:vreg_64_align2 = V_PK_MUL_F32 8, undef %x, 8, undef %y, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %m, implicit %p0, implicit %p1, implicit %p2
+...
+---
+name: prefer_single_valu
+body: |
+  bb.0:
+    %m:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %a:vreg_128_align2, undef %b:vreg_128_align2, undef %c:areg_128_align2, 0, 0, 0, implicit $mode, implicit $exec
+    %p:vreg_64_align2 = V_PK_MUL_F32 8, undef %x:vreg_64_align2, 8, undef %y:vreg_64_align2, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    %v:vgpr_32 = V_ADD_F32_e32 undef %s:vgpr_32, undef %t:vgpr_32, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %m, implicit %p, implicit %v
+...

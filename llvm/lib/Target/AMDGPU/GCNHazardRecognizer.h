@@ -42,15 +42,15 @@ public:
   /// Operating mode for the hazard recognizer. Two independent properties
   /// follow from it.
   ///
-  /// The scheduler modes (PreRA, PostRA) report a hazard so that the scheduler
+  /// The scheduler modes report a hazard so that the scheduler
   /// can pick some other instruction, and to do that they track pipeline state
   /// across the cycles they are told about. HazardRecognizerMode inserts s_nop
   /// or v_nop to ensure correctness of the generated code.
   ///
-  /// Operands are physical registers in every mode but PreRA, so hazards
+  /// After register allocation, operands are physical registers, so hazards
   /// defined by register dependences are checked only when hasPhysRegs()
   /// holds.
-  enum class OperatingMode { PreRA, PostRA, HazardRecognizerMode };
+  enum class OperatingMode { PreRA, Plumb, PostRA, HazardRecognizerMode };
 
 private:
   // Operating mode determines which hazards are checked.
@@ -97,6 +97,7 @@ private:
   /// Current stage within the WMMA co-execution window (0-based).
   /// nullopt when not in a WMMA window.
   std::optional<unsigned> CurrentCoExecStage;
+  bool EmittedUnpackedVALU = false;
 
   /// Tracks cycles until TRANS can be issued again (back-to-back TRANS hazard).
   unsigned CyclesUntilTRANS = 0;
@@ -297,7 +298,9 @@ public:
   ~GCNHazardRecognizer();
 
   /// Returns true if running in pre-RA scheduling mode.
-  bool isPreRA() const { return Mode == OperatingMode::PreRA; }
+  bool isPreRA() const {
+    return Mode == OperatingMode::PreRA || Mode == OperatingMode::Plumb;
+  }
 
   /// Returns true if running in post-RA scheduling mode.
   bool isPostRA() const { return Mode == OperatingMode::PostRA; }
@@ -319,6 +322,9 @@ public:
   //===--------------------------------------------------------------------===//
 
   static bool supportsCoExecWindowModel(const GCNSubtarget &ST);
+
+  bool schedulesAsUnpackedVALU(const MachineInstr &MI) const;
+  bool emittedUnpackedVALU() const { return EmittedUnpackedVALU; }
 
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,

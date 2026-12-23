@@ -40,6 +40,7 @@ class SIMachineFunctionInfo;
 class SIRegisterInfo;
 class GCNSubtarget;
 class GCNSchedStage;
+class GCNHazardRecognizer;
 class PlumbLDSReadHazardRecognizer;
 
 enum class GCNSchedStageID : unsigned {
@@ -249,6 +250,7 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
     size_t Count;
   };
 
+  GCNHazardRecognizer *CoExecHazard = nullptr;
   PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
   bool PlaceLDSWaits = false;
   SmallVector<unsigned> LGKMCycles;
