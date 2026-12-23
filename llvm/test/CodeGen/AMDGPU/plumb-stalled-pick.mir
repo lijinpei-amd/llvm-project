@@ -1,0 +1,28 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-lds-read-latency=80 -debug-only=machine-scheduler \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s
+
+# CHECK-LABEL: ScheduleDAGMILive::schedule starting
+# CHECK: Scheduling SU(0) {{.*}}DS_READ_B128
+# CHECK: Scheduling SU(1) {{.*}}V_MFMA
+# CHECK: Scheduling SU(3) {{.*}}V_MFMA
+# CHECK: Max MOps 1 at cycle 5
+# CHECK: Scheduling SU(2) {{.*}}V_ADD_F32
+# CHECK: Max MOps 1 at cycle 20
+
+--- |
+  define amdgpu_kernel void @retry_stalled_pick() { ret void }
+...
+---
+name: retry_stalled_pick
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %0:vreg_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec
+    %2:vgpr_32 = V_ADD_F32_e32 %0.sub0, %0.sub0, implicit $mode, implicit $exec
+    %3:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %1, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %2, implicit %3
+...
