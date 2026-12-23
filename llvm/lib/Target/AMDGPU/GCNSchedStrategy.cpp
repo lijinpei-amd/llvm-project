@@ -46,7 +46,6 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
-#include <optional>
 
 #define DEBUG_TYPE "machine-scheduler"
 #define DEBUG_TYPE_STALL_RETRY "plumb-sched-retry"
@@ -660,43 +659,45 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
   }
   bool PickedPending;
   SUnit *SU;
-  std::optional<unsigned> RetryUntil;
+  // Set once the best top candidate would stall. From then on, pick only from
+  // the candidates that can issue in the current cycle.
+  bool FillStall = false;
   for (;;) {
     PickedPending = false;
     if (RegionPolicy.OnlyTopDown) {
       SU =
           pickOnlyChoice(CLOpts.scheduler_pending_queue_limit, Top, SchedModel);
       unsigned Cycle = Top.getCurrCycle();
-      bool ReadyNowOnly = false;
-      if (RetryUntil) {
-        ReadyNowOnly = llvm::any_of(Top.Available, [Cycle](const SUnit *Node) {
-          return Node->TopReadyCycle <= Cycle;
-        });
-        if (!ReadyNowOnly && Cycle < *RetryUntil) {
-          Top.bumpCycle(Cycle + 1);
-          continue;
-        }
+      // pickOnlyChoice() moved every node with a hazard to Pending, but under a
+      // buffered model Available can hold nodes that wait for an operand.
+      if (FillStall && llvm::none_of(Top.Available, [Cycle](const SUnit *Node) {
+            return Node->TopReadyCycle <= Cycle;
+          })) {
+        // Latencies and hazards expire with time, so this makes progress.
+        Top.bumpCycle(Cycle + 1);
+        continue;
       }
       if (!SU) {
         CandPolicy NoPolicy;
         TopCand.reset(NoPolicy);
         pickNodeFromQueue(Top, NoPolicy, DAG->getTopRPTracker(), TopCand,
-                          PickedPending, /*IsBottomUp=*/false, ReadyNowOnly);
+                          PickedPending, /*IsBottomUp=*/false,
+                          /*ReadyNowOnly=*/FillStall);
         assert(TopCand.Reason != NoCand && "failed to find a candidate");
         SU = TopCand.SU;
       }
-      if (RetryStalledTopPick && !RetryUntil && !PickedPending &&
-          SchedModel->getMicroOpBufferSize() == 1 && Top.Available.size() == 1 &&
-          !Top.Pending.empty() && SU->TopReadyCycle > Cycle) {
-        RetryUntil = SU->TopReadyCycle;
+      bool MayStall =
+          PickedPending || (Top.Available.size() == 1 && !Top.Pending.empty());
+      if (RetryStalledTopPick && !FillStall && MayStall &&
+          SchedModel->getMicroOpBufferSize() == 1 &&
+          (SU->TopReadyCycle > Cycle || Top.checkHazard(SU))) {
         DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY,
-                        dbgs() << "Retrying top pick at cycle " << Cycle
-                               << " before " << *SU << " is ready at "
-                               << *RetryUntil << '\n');
-        Top.bumpCycle(Cycle + 1);
+                        dbgs() << "Retrying top pick at cycle " << Cycle << ": "
+                               << *SU << " would stall\n");
+        FillStall = true;
         continue;
       }
-      DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY, if (RetryUntil) {
+      DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY, if (FillStall) {
         dbgs() << "Retried top pick: " << *SU << " at cycle " << Cycle
                << ' ' << *SU->getInstr();
       });
