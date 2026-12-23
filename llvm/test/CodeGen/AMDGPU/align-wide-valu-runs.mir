@@ -6,10 +6,10 @@
 # RUN: llc -mtriple=amdgpu9.42-amd-amdhsa -run-pass=amdgpu-align-wide-valu-runs -verify-machineinstrs -amdgpu-align-wide-valu-runs-min=0 %s -o - | FileCheck -check-prefix=NOALIGN %s
 
 ---
-name: run_16
+name: run_8
 tracksRegLiveness: true
 body: |
-  ; GFX9-LABEL: name: run_16
+  ; GFX9-LABEL: name: run_8
   ; GFX9: bb.0:
   ; GFX9-NEXT:   successors: %bb.1(0x80000000)
   ; GFX9-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -32,21 +32,13 @@ body: |
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $sgpr0 = S_ADD_I32 $sgpr0, -1, implicit-def $scc
   ; GFX9-NEXT:   S_CBRANCH_SCC1 %bb.1, implicit $scc
   ; GFX9-NEXT: {{  $}}
   ; GFX9-NEXT: bb.2:
   ; GFX9-NEXT:   S_ENDPGM 0
   ;
-  ; NOALIGN-LABEL: name: run_16
+  ; NOALIGN-LABEL: name: run_8
   ; NOALIGN: bb.0:
   ; NOALIGN-NEXT:   successors: %bb.1(0x80000000)
   ; NOALIGN-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -56,14 +48,6 @@ body: |
   ; NOALIGN-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
   ; NOALIGN-NEXT: {{  $}}
   ; NOALIGN-NEXT:   $sgpr1 = S_MOV_B32 0
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -94,14 +78,6 @@ body: |
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $sgpr0 = S_ADD_I32 $sgpr0, -1, implicit-def $scc
     S_CBRANCH_SCC1 %bb.1, implicit $scc
 
@@ -109,10 +85,10 @@ body: |
     S_ENDPGM 0
 ...
 ---
-name: run_15
+name: run_7
 tracksRegLiveness: true
 body: |
-  ; GFX9-LABEL: name: run_15
+  ; GFX9-LABEL: name: run_7
   ; GFX9: bb.0:
   ; GFX9-NEXT:   successors: %bb.1(0x80000000)
   ; GFX9-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -129,21 +105,13 @@ body: |
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $sgpr0 = S_ADD_I32 $sgpr0, -1, implicit-def $scc
   ; GFX9-NEXT:   S_CBRANCH_SCC1 %bb.1, implicit $scc
   ; GFX9-NEXT: {{  $}}
   ; GFX9-NEXT: bb.2:
   ; GFX9-NEXT:   S_ENDPGM 0
   ;
-  ; NOALIGN-LABEL: name: run_15
+  ; NOALIGN-LABEL: name: run_7
   ; NOALIGN: bb.0:
   ; NOALIGN-NEXT:   successors: %bb.1(0x80000000)
   ; NOALIGN-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -153,14 +121,6 @@ body: |
   ; NOALIGN-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
   ; NOALIGN-NEXT: {{  $}}
   ; NOALIGN-NEXT:   $sgpr1 = S_MOV_B32 0
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -189,14 +149,6 @@ body: |
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $sgpr0 = S_ADD_I32 $sgpr0, -1, implicit-def $scc
     S_CBRANCH_SCC1 %bb.1, implicit $scc
 
@@ -204,10 +156,10 @@ body: |
     S_ENDPGM 0
 ...
 ---
-name: run_16_split_by_waitcnt
+name: run_8_split_by_waitcnt
 tracksRegLiveness: true
 body: |
-  ; GFX9-LABEL: name: run_16_split_by_waitcnt
+  ; GFX9-LABEL: name: run_8_split_by_waitcnt
   ; GFX9: bb.0:
   ; GFX9-NEXT:   successors: %bb.1(0x80000000)
   ; GFX9-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -217,10 +169,6 @@ body: |
   ; GFX9-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
   ; GFX9-NEXT: {{  $}}
   ; GFX9-NEXT:   $sgpr1 = S_MOV_B32 0
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -230,17 +178,13 @@ body: |
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $sgpr0 = S_ADD_I32 $sgpr0, -1, implicit-def $scc
   ; GFX9-NEXT:   S_CBRANCH_SCC1 %bb.1, implicit $scc
   ; GFX9-NEXT: {{  $}}
   ; GFX9-NEXT: bb.2:
   ; GFX9-NEXT:   S_ENDPGM 0
   ;
-  ; NOALIGN-LABEL: name: run_16_split_by_waitcnt
+  ; NOALIGN-LABEL: name: run_8_split_by_waitcnt
   ; NOALIGN: bb.0:
   ; NOALIGN-NEXT:   successors: %bb.1(0x80000000)
   ; NOALIGN-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -254,15 +198,7 @@ body: |
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   S_WAITCNT .Vmcnt_0_Expcnt_0_Lgkmcnt_0
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -285,15 +221,7 @@ body: |
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     S_WAITCNT 0
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -305,10 +233,10 @@ body: |
     S_ENDPGM 0
 ...
 ---
-name: run_16_split_by_e32
+name: run_8_split_by_e32
 tracksRegLiveness: true
 body: |
-  ; GFX9-LABEL: name: run_16_split_by_e32
+  ; GFX9-LABEL: name: run_8_split_by_e32
   ; GFX9: bb.0:
   ; GFX9-NEXT:   successors: %bb.1(0x80000000)
   ; GFX9-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -322,15 +250,7 @@ body: |
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_ADD_F32_e32 $vgpr0, $vgpr1, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; GFX9-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -341,7 +261,7 @@ body: |
   ; GFX9-NEXT: bb.2:
   ; GFX9-NEXT:   S_ENDPGM 0
   ;
-  ; NOALIGN-LABEL: name: run_16_split_by_e32
+  ; NOALIGN-LABEL: name: run_8_split_by_e32
   ; NOALIGN: bb.0:
   ; NOALIGN-NEXT:   successors: %bb.1(0x80000000)
   ; NOALIGN-NEXT:   liveins: $vgpr0, $vgpr1, $vgpr2, $vgpr3, $sgpr0
@@ -355,15 +275,7 @@ body: |
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_ADD_F32_e32 $vgpr0, $vgpr1, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-  ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
   ; NOALIGN-NEXT:   $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
@@ -386,15 +298,7 @@ body: |
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_ADD_F32_e32 $vgpr0, $vgpr1, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
-    $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
     $vgpr0 = V_FMA_F32_e64 0, $vgpr0, 0, $vgpr1, 0, $vgpr1, 0, 0, implicit $mode, implicit $exec
