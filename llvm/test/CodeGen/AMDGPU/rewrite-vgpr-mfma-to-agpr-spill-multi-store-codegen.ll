@@ -184,6 +184,9 @@ define amdgpu_kernel void @multi_store_spill_slot() #0 {
 ; CHECK-NEXT:    v_mov_b32_e32 v2, v3
 ; CHECK-NEXT:    v_mov_b32_e32 v13, v178
 ; CHECK-NEXT:    v_mov_b32_e32 v14, v136
+; CHECK-NEXT:    .p2align 3
+; CHECK-NEXT:  ; %bb.3: ; %do.body
+; CHECK-NEXT:    ; in Loop: Header=BB0_1 Depth=1
 ; CHECK-NEXT:    v_accvgpr_write_b32 a111, v15
 ; CHECK-NEXT:    v_accvgpr_write_b32 a110, v14
 ; CHECK-NEXT:    v_accvgpr_write_b32 a109, v13
@@ -302,6 +305,9 @@ define amdgpu_kernel void @multi_store_spill_slot() #0 {
 ; CHECK-NEXT:    v_mov_b32_e32 v239, v3
 ; CHECK-NEXT:    v_mov_b32_e32 v240, v3
 ; CHECK-NEXT:    v_mov_b32_e32 v241, v3
+; CHECK-NEXT:    .p2align 3
+; CHECK-NEXT:  ; %bb.4: ; %do.body
+; CHECK-NEXT:    ; in Loop: Header=BB0_1 Depth=1
 ; CHECK-NEXT:    v_pk_mov_b32 v[18:19], v[16:17], v[16:17] op_sel:[0,1]
 ; CHECK-NEXT:    v_pk_mov_b32 v[16:17], v[14:15], v[14:15] op_sel:[0,1]
 ; CHECK-NEXT:    v_pk_mov_b32 v[14:15], v[12:13], v[12:13] op_sel:[0,1]
@@ -504,6 +510,9 @@ define amdgpu_kernel void @multi_store_spill_slot() #0 {
 ; CHECK-NEXT:    v_mfma_f32_32x32x8f16 v[116:131], v[134:135], v[134:135], v[116:131]
 ; CHECK-NEXT:    s_nop 15
 ; CHECK-NEXT:    s_nop 1
+; CHECK-NEXT:    .p2align 3
+; CHECK-NEXT:  ; %bb.5: ; %do.body
+; CHECK-NEXT:    ; in Loop: Header=BB0_1 Depth=1
 ; CHECK-NEXT:    v_accvgpr_read_b32 v193, a51
 ; CHECK-NEXT:    v_accvgpr_read_b32 v192, a50
 ; CHECK-NEXT:    v_accvgpr_read_b32 v191, a49
@@ -551,7 +560,7 @@ define amdgpu_kernel void @multi_store_spill_slot() #0 {
 ; CHECK-NEXT:    v_mfma_f32_32x32x8f16 v[178:193], v[134:135], v[134:135], v[178:193]
 ; CHECK-NEXT:    s_mov_b64 vcc, vcc
 ; CHECK-NEXT:    s_cbranch_vccnz .LBB0_1
-; CHECK-NEXT:  ; %bb.3: ; %DummyReturnBlock
+; CHECK-NEXT:  ; %bb.6: ; %DummyReturnBlock
 ; CHECK-NEXT:    s_endpgm
 entry:
   br label %do.body

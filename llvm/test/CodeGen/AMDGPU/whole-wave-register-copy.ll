@@ -54,6 +54,9 @@ define void @vector_reg_liverange_split() #0 {
 ; GFX90A-NEXT:    s_add_u32 s4, s4, foo@gotpcrel32@lo+4
 ; GFX90A-NEXT:    s_addc_u32 s5, s5, foo@gotpcrel32@hi+12
 ; GFX90A-NEXT:    s_load_dwordx2 s[16:17], s[4:5], 0x0
+; GFX90A-NEXT:    .p2align 3
+; GFX90A-NEXT:  ; %bb.2: ; %loop
+; GFX90A-NEXT:    ; in Loop: Header=BB0_1 Depth=1
 ; GFX90A-NEXT:    v_readlane_b32 s4, v39, 10
 ; GFX90A-NEXT:    v_readlane_b32 s6, v39, 8
 ; GFX90A-NEXT:    v_readlane_b32 s8, v39, 6
@@ -79,7 +82,7 @@ define void @vector_reg_liverange_split() #0 {
 ; GFX90A-NEXT:    s_add_i32 s4, s4, 1
 ; GFX90A-NEXT:    s_cmpk_lt_i32 s4, 0x64
 ; GFX90A-NEXT:    s_cbranch_scc1 .LBB0_1
-; GFX90A-NEXT:  ; %bb.2: ; %exit
+; GFX90A-NEXT:  ; %bb.3: ; %exit
 ; GFX90A-NEXT:    v_readlane_b32 s20, v39, 12
 ; GFX90A-NEXT:    ;;#ASMSTART
 ; GFX90A-NEXT:    ; use s20
