@@ -46,8 +46,10 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
+#include <optional>
 
 #define DEBUG_TYPE "machine-scheduler"
+#define DEBUG_TYPE_STALL_RETRY "plumb-sched-retry"
 
 using namespace llvm;
 
@@ -478,7 +480,7 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
                                          const CandPolicy &ZonePolicy,
                                          const RegPressureTracker &RPTracker,
                                          SchedCandidate &Cand, bool &IsPending,
-                                         bool IsBottomUp) {
+                                         bool IsBottomUp, bool ReadyNowOnly) {
   const SIRegisterInfo *SRI = static_cast<const SIRegisterInfo *>(TRI);
   ArrayRef<unsigned> Pressure = RPTracker.getRegSetPressureAtPos();
   unsigned SGPRPressure = 0;
@@ -502,6 +504,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
   LLVM_DEBUG(dbgs() << "Available Q:\n");
   ReadyQueue &AQ = Zone.Available;
   for (SUnit *SU : AQ) {
+    if (ReadyNowOnly && SU->TopReadyCycle > Zone.getCurrCycle())
+      continue;
 
     SchedCandidate TryCand(ZonePolicy);
     initCandidate(TryCand, SU, Zone.isTop(), RPTracker, SRI, SGPRPressure,
@@ -520,8 +524,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
     }
   }
 
-  if (!shouldCheckPending(CLOpts.scheduler_pending_queue_limit, Zone,
-                          SchedModel))
+  if (ReadyNowOnly ||
+      !shouldCheckPending(CLOpts.scheduler_pending_queue_limit, Zone, SchedModel))
     return;
 
   LLVM_DEBUG(dbgs() << "Pending Q:\n");
@@ -656,20 +660,46 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
   }
   bool PickedPending;
   SUnit *SU;
-  do {
+  std::optional<unsigned> RetryUntil;
+  for (;;) {
     PickedPending = false;
     if (RegionPolicy.OnlyTopDown) {
       SU =
           pickOnlyChoice(CLOpts.scheduler_pending_queue_limit, Top, SchedModel);
+      unsigned Cycle = Top.getCurrCycle();
+      bool ReadyNowOnly = false;
+      if (RetryUntil) {
+        ReadyNowOnly = llvm::any_of(Top.Available, [Cycle](const SUnit *Node) {
+          return Node->TopReadyCycle <= Cycle;
+        });
+        if (!ReadyNowOnly && Cycle < *RetryUntil) {
+          Top.bumpCycle(Cycle + 1);
+          continue;
+        }
+      }
       if (!SU) {
         CandPolicy NoPolicy;
         TopCand.reset(NoPolicy);
         pickNodeFromQueue(Top, NoPolicy, DAG->getTopRPTracker(), TopCand,
-                          PickedPending,
-                          /*IsBottomUp=*/false);
+                          PickedPending, /*IsBottomUp=*/false, ReadyNowOnly);
         assert(TopCand.Reason != NoCand && "failed to find a candidate");
         SU = TopCand.SU;
       }
+      if (RetryStalledTopPick && !RetryUntil && !PickedPending &&
+          SchedModel->getMicroOpBufferSize() == 1 && Top.Available.size() == 1 &&
+          !Top.Pending.empty() && SU->TopReadyCycle > Cycle) {
+        RetryUntil = SU->TopReadyCycle;
+        DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY,
+                        dbgs() << "Retrying top pick at cycle " << Cycle
+                               << " before " << *SU << " is ready at "
+                               << *RetryUntil << '\n');
+        Top.bumpCycle(Cycle + 1);
+        continue;
+      }
+      DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY, if (RetryUntil) {
+        dbgs() << "Retried top pick: " << *SU << " at cycle " << Cycle
+               << ' ' << *SU->getInstr();
+      });
       IsTopNode = true;
     } else if (RegionPolicy.OnlyBottomUp) {
       SU =
@@ -687,7 +717,9 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
     } else {
       SU = pickNodeBidirectional(IsTopNode, PickedPending);
     }
-  } while (SU->isScheduled);
+    if (!SU->isScheduled)
+      break;
+  }
 
   if (PickedPending) {
     unsigned ReadyCycle = IsTopNode ? SU->TopReadyCycle : SU->BotReadyCycle;
@@ -1135,6 +1167,7 @@ public:
 GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
     : GCNSchedStrategy(C) {
   SchedStages.push_back(GCNSchedStageID::ILPInitialSchedule);
+  RetryStalledTopPick = true;
 }
 
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
