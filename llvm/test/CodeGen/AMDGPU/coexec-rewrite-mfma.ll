@@ -1,4 +1,6 @@
-; RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -amdgpu-sched-strategy=coexec --enable-post-misched=0 %s -o - 2>&1 | FileCheck %s
+; RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -amdgpu-sched-strategy=coexec --enable-post-misched=0 %s -o %t 2>&1
+; RUN: FileCheck --check-prefix=AGPR %s < %t
+; RUN: FileCheck --check-prefix=VGPR %s < %t
 
 ; The coexec scheduler strategy pushes RewriteMFMAForm into its pipeline so MFMA
 ; chains can be rewritten to the AGPR form when ArchVGPR pressure is excessive.
@@ -10,10 +12,13 @@
 ; it would need a 192-bit bridge copy at loop frequency to buy no further spill
 ; relief. It is left in VGPR form.
 
-; CHECK-LABEL: v5_local_prefetch:
-; CHECK-COUNT-28: v_mfma_f32_16x16x32_f16 a
-; CHECK-COUNT-2: v_mfma_f32_16x16x32_f16 v
-; CHECK-NOT: v_mfma_f32_16x16x32_f16
+; AGPR-LABEL: v5_local_prefetch:
+; AGPR-COUNT-28: v_mfma_f32_16x16x32_f16 a
+; AGPR-NOT: v_mfma_f32_16x16x32_f16 a
+
+; VGPR-LABEL: v5_local_prefetch:
+; VGPR-COUNT-2: v_mfma_f32_16x16x32_f16 v
+; VGPR-NOT: v_mfma_f32_16x16x32_f16 v
 
 define amdgpu_kernel void @v5_local_prefetch() #0 {
 .lr.ph:
