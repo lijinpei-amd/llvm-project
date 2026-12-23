@@ -904,6 +904,11 @@ static cl::opt<bool> PlumbLDSReadIssue(
     cl::desc("Model gfx950 LDS read issue and prefer LDS reads after VALU in "
              "Plumb"));
 
+static cl::opt<bool> PlumbLDSDMAIssue(
+    "amdgpu-plumb-lds-dma-issue", cl::Hidden, cl::init(false),
+    cl::desc("Apply the gfx950 VALU to LDS issue gap to LDS DMA loads in "
+             "Plumb"));
+
 static cl::opt<unsigned> PlumbLDSReadLatency(
     "amdgpu-plumb-lds-read-latency", cl::Hidden, cl::init(0),
     cl::desc("Minimum clocks between a gfx950 LDS read and its users in "
@@ -1080,8 +1085,12 @@ public:
   HazardType getHazardType(SUnit *SU, int Stalls) override {
     assert(Stalls >= 0 && "Plumb schedules top down");
     unsigned AtCycle = Cycle + Stalls * ClockCyclesPerSchedCycle;
-    return isDSRead(*SU->getInstr()) && !canIssueRead(AtCycle) ? Hazard
-                                                               : NoHazard;
+    const MachineInstr &MI = *SU->getInstr();
+    if (PlumbLDSDMAIssue && MI.mayLoad() &&
+        SIInstrInfo::mayWriteLDSThroughDMA(MI))
+      return AtCycle < std::max(VALUReadReady, MFMAReadReady) ? Hazard
+                                                              : NoHazard;
+    return isDSRead(MI) && !canIssueRead(AtCycle) ? Hazard : NoHazard;
   }
 
   void EmitInstruction(SUnit *SU) override {
