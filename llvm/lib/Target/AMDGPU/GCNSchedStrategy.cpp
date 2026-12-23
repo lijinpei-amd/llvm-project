@@ -1141,7 +1141,12 @@ public:
     }
 
     bool IsMFMA = SIInstrInfo::isMFMA(MI);
-    if (!IsMFMA && SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false)) {
+    // A COPY that is lowered to a vector move also needs the gap.
+    bool IsVALU =
+        SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false) ||
+        (MI.isCopy() && AMDGPU::classifyFlavor(MI, TII) ==
+                            AMDGPU::InstructionFlavor::SingleCycleVALU);
+    if (!IsMFMA && IsVALU) {
       VALUReadReady = Cycle + getVALUIssueCycles(TII.getName(MI.getOpcode())) +
                       VALUToLDSGap;
       if (CoExecHazard.emittedUnpackedVALU())
