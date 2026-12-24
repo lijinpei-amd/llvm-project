@@ -1408,6 +1408,7 @@ int GCNHazardRecognizer::checkVMEMHazards(MachineInstr *VMEM) const {
 
 static constexpr int DppVgprWaitStates = 2;
 static constexpr int PermlaneVgprWaitStates = 2;
+static constexpr int VALUWriteSGPRVALUReadWaitStates = 2;
 
 static bool isVGPRUse(const MachineOperand &Use, const GCNSubtarget &ST) {
   return Use.isReg() && Use.getReg() &&
@@ -1746,7 +1747,6 @@ int GCNHazardRecognizer::checkVALUHazards(MachineInstr *VALU) const {
   }
 
   if (ST.hasVDecCoExecHazard()) {
-    const int VALUWriteSGPRVALUReadWaitstates = 2;
     const int VALUWriteEXECRWLane = 4;
     const int VALUWriteVGPRReadlaneRead = 1;
 
@@ -1766,9 +1766,9 @@ int GCNHazardRecognizer::checkVALUHazards(MachineInstr *VALU) const {
       UseReg = Use.getReg();
       if (TRI->isSGPRReg(MRI, UseReg)) {
         int WaitStatesNeededForDef =
-            VALUWriteSGPRVALUReadWaitstates -
+            VALUWriteSGPRVALUReadWaitStates -
             getWaitStatesSince(IsVALUDefSGPRFn,
-                               VALUWriteSGPRVALUReadWaitstates);
+                               VALUWriteSGPRVALUReadWaitStates);
         WaitStatesNeeded = std::max(WaitStatesNeeded, WaitStatesNeededForDef);
       }
     }
@@ -1776,8 +1776,8 @@ int GCNHazardRecognizer::checkVALUHazards(MachineInstr *VALU) const {
     if (VALU->readsRegister(AMDGPU::VCC, TRI)) {
       UseReg = AMDGPU::VCC;
       int WaitStatesNeededForDef =
-          VALUWriteSGPRVALUReadWaitstates -
-          getWaitStatesSince(IsVALUDefSGPRFn, VALUWriteSGPRVALUReadWaitstates);
+          VALUWriteSGPRVALUReadWaitStates -
+          getWaitStatesSince(IsVALUDefSGPRFn, VALUWriteSGPRVALUReadWaitStates);
       WaitStatesNeeded = std::max(WaitStatesNeeded, WaitStatesNeededForDef);
     }
 
@@ -3817,21 +3817,37 @@ int GCNHazardRecognizer::getVALUDataDepWaitStates(
   const MachineInstr &Producer = *Def.getParent();
   const MachineInstr &Consumer = *Use.getParent();
   if (ST.hasNoDataDepHazard() ||
-      !SIInstrInfo::isVALU(Producer, /*AllowLDSDMA=*/false) ||
       !SIInstrInfo::isVALU(Consumer, /*AllowLDSDMA=*/false))
     return 0;
+
+  const bool IsVALUProducer =
+      SIInstrInfo::isVALU(Producer, /*AllowLDSDMA=*/false);
+  int WaitStates = 0;
+  // A COPY defining a VGPR lowers to a VALU.
+  if (ST.hasPermlaneForwardingHazard() && isPermlane(Consumer) &&
+      !Use.isImplicit() && isVGPRUse(Use, ST) &&
+      (IsVALUProducer || Producer.isCopy()))
+    WaitStates = PermlaneVgprWaitStates;
+
+  if (!IsVALUProducer)
+    return WaitStates;
 
   if (SIInstrInfo::isMFMA(Consumer))
     return !Use.isImplicit() && isVALUToMFMAHazardProducer(Producer)
                ? VALUToMFMAWaitStates
                : 0;
 
-  int WaitStates = 0;
   if (SIInstrInfo::isDPP(Consumer) && isVGPRUse(Use, ST))
-    WaitStates = DppVgprWaitStates;
-  if (ST.hasPermlaneForwardingHazard() && isPermlane(Consumer) &&
-      !Use.isImplicit() && isVGPRUse(Use, ST))
-    WaitStates = std::max(WaitStates, PermlaneVgprWaitStates);
+    WaitStates = std::max(WaitStates, DppVgprWaitStates);
+
+  if (ST.hasVDecCoExecHazard()) {
+    const SIRegisterInfo *TRI = ST.getRegisterInfo();
+    const MachineRegisterInfo &MRI = Consumer.getMF()->getRegInfo();
+    Register Reg = Use.getReg();
+    if (TRI->regsOverlap(Reg, AMDGPU::VCC) ||
+        (!Use.isImplicit() && TRI->isSGPRReg(MRI, Reg)))
+      WaitStates = std::max(WaitStates, VALUWriteSGPRVALUReadWaitStates);
+  }
 
   if (ST.hasGFX90AInsts() && !Use.isImplicit() && Def.getOperandNo() == 0) {
     if (SIInstrInfo::isMFMA(Producer))
