@@ -1336,7 +1336,7 @@ multiclass MAIInst<string OpName, string P, SDPatternOperator node = null_frag,
 
     // Tied form. ISel selects it directly only when vdst and src2 must not
     // partially overlap. For smaller results it is selected without patterns
-    // (see AMDGPUPrepareAGPRAlloc) to steer vdst into src2's register.
+    // by AMDGPUTieKilledMFMASrc2 to steer vdst into src2's register.
     defvar NoMacPattern = !or(!not(NoDstOverlap), !eq(node, null_frag));
     let Constraints = "$vdst = $src2",
         isConvertibleToThreeAddress = 1,

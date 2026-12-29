@@ -21,19 +21,12 @@
 #include "SIRegisterInfo.h"
 #include "llvm/CodeGen/LiveIntervals.h"
 #include "llvm/CodeGen/MachineFunctionPass.h"
-#include "llvm/Support/CommandLine.h"
+#include "llvm/InitializePasses.h"
+#include "llvm/Support/Debug.h"
 
 using namespace llvm;
 
 #define DEBUG_TYPE "amdgpu-prepare-agpr-alloc"
-
-// EXPERIMENT: use the tied (MAC) form for MFMAs without a dst/src2 overlap
-// restriction, so vdst shares src2's register when src2 dies at the MFMA.
-static cl::opt<bool>
-    EnableSmallMFMAMac("amdgpu-mfma-small-mac", cl::Hidden,
-                       cl::desc("Tie vdst to src2 of MFMAs with results of "
-                                "at most 128 bits"),
-                       cl::init(false));
 
 namespace {
 
@@ -43,7 +36,6 @@ private:
   MachineRegisterInfo &MRI;
 
   bool isAV64Imm(const MachineOperand &MO) const;
-  bool tieSmallMFMAs(MachineFunction &MF);
 
 public:
   AMDGPUPrepareAGPRAllocImpl(const GCNSubtarget &ST, MachineRegisterInfo &MRI)
@@ -66,10 +58,40 @@ public:
     MachineFunctionPass::getAnalysisUsage(AU);
   }
 };
+
+class AMDGPUTieKilledMFMASrc2Legacy : public MachineFunctionPass {
+public:
+  static char ID;
+
+  AMDGPUTieKilledMFMASrc2Legacy() : MachineFunctionPass(ID) {}
+
+  bool runOnMachineFunction(MachineFunction &MF) override;
+
+  StringRef getPassName() const override {
+    return "AMDGPU Tie Killed MFMA Src2";
+  }
+
+  void getAnalysisUsage(AnalysisUsage &AU) const override {
+    AU.addRequired<LiveIntervalsWrapperPass>();
+    AU.setPreservesAll();
+    MachineFunctionPass::getAnalysisUsage(AU);
+  }
+};
 } // End anonymous namespace.
 
 INITIALIZE_PASS(AMDGPUPrepareAGPRAllocLegacy, DEBUG_TYPE,
                 "AMDGPU Prepare AGPR Alloc", false, false)
+
+INITIALIZE_PASS_BEGIN(AMDGPUTieKilledMFMASrc2Legacy,
+                      "amdgpu-tie-killed-mfma-src2",
+                      "AMDGPU Tie Killed MFMA Src2", false, false)
+INITIALIZE_PASS_DEPENDENCY(LiveIntervalsWrapperPass)
+INITIALIZE_PASS_END(AMDGPUTieKilledMFMASrc2Legacy,
+                    "amdgpu-tie-killed-mfma-src2",
+                    "AMDGPU Tie Killed MFMA Src2", false, false)
+
+char AMDGPUTieKilledMFMASrc2Legacy::ID = 0;
+char &llvm::AMDGPUTieKilledMFMASrc2LegacyID = AMDGPUTieKilledMFMASrc2Legacy::ID;
 
 char AMDGPUPrepareAGPRAllocLegacy::ID = 0;
 
@@ -132,10 +154,9 @@ static bool sourceHasOtherUses(Register Reg, const MachineRegisterInfo &MRI,
   return false;
 }
 
-// Switch untied MFMAs with a register src2 to the tied form. Two-address
-// lowering converts them back when src2 is still live after the MFMA, as it
-// already does for the MAC forms selected for larger results.
-bool AMDGPUPrepareAGPRAllocImpl::tieSmallMFMAs(MachineFunction &MF) {
+static bool tieKilledMFMASrc2(MachineFunction &MF, const LiveIntervals &LIS) {
+  const SIInstrInfo &TII = *MF.getSubtarget<GCNSubtarget>().getInstrInfo();
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
   bool Changed = false;
   for (MachineBasicBlock &MBB : MF) {
     for (MachineInstr &MI : MBB) {
@@ -152,8 +173,13 @@ bool AMDGPUPrepareAGPRAllocImpl::tieSmallMFMAs(MachineFunction &MF) {
       const MachineOperand &Src2 = MI.getOperand(Src2Idx);
       // Wider results already select the MAC form unless src2 is an
       // immediate; their untied form is earlyclobber.
-      if (Dst.isEarlyClobber() || !Src2.isReg() || !Src2.getReg().isVirtual() ||
-          Src2.getSubReg() || Dst.getSubReg())
+      if (Dst.isEarlyClobber() || !Dst.getReg().isVirtual() || !Src2.isReg() ||
+          Src2.isUndef() || !Src2.getReg().isVirtual() || Src2.getSubReg() ||
+          Dst.getSubReg())
+        continue;
+      Register C = Src2.getReg();
+      if (!LIS.hasInterval(C) ||
+          !LIS.getInterval(C).Query(LIS.getInstructionIndex(MI)).isKill())
         continue;
       // If the result is copied to a physical register (e.g. a return
       // value), tying would force a copy that the untied form avoids.
@@ -161,22 +187,36 @@ bool AMDGPUPrepareAGPRAllocImpl::tieSmallMFMAs(MachineFunction &MF) {
         continue;
       // If src2 is a copy or part of a value that is used elsewhere, the
       // coalescer will likely keep that value live past the MFMA.
-      if (sourceHasOtherUses(Src2.getReg(), MRI))
+      if (sourceHasOtherUses(C, MRI))
         continue;
-      LLVM_DEBUG(dbgs() << "tie small MFMA: " << MI);
+      DEBUG_WITH_TYPE("amdgpu-tie-killed-mfma-src2", dbgs() << MI);
       MI.setDesc(TII.get(MacOpc));
       MI.tieOperands(DstIdx, Src2Idx);
       Changed = true;
     }
   }
+  if (Changed)
+    MF.getProperties().resetTiedOpsRewritten();
   return Changed;
 }
 
-bool AMDGPUPrepareAGPRAllocImpl::run(MachineFunction &MF) {
-  bool TiedMFMAs = EnableSmallMFMAMac && tieSmallMFMAs(MF);
+bool AMDGPUTieKilledMFMASrc2Legacy::runOnMachineFunction(MachineFunction &MF) {
+  if (skipFunction(MF.getFunction()))
+    return false;
+  return tieKilledMFMASrc2(MF,
+                           getAnalysis<LiveIntervalsWrapperPass>().getLIS());
+}
 
+PreservedAnalyses
+AMDGPUTieKilledMFMASrc2Pass::run(MachineFunction &MF,
+                                 MachineFunctionAnalysisManager &MFAM) {
+  tieKilledMFMASrc2(MF, MFAM.getResult<LiveIntervalsAnalysis>(MF));
+  return PreservedAnalyses::all();
+}
+
+bool AMDGPUPrepareAGPRAllocImpl::run(MachineFunction &MF) {
   if (MRI.isReserved(AMDGPU::AGPR0))
-    return TiedMFMAs;
+    return false;
 
   const MCInstrDesc &AVImmPseudo32 = TII.get(AMDGPU::AV_MOV_B32_IMM_PSEUDO);
   const MCInstrDesc &AVImmPseudo64 = TII.get(AMDGPU::AV_MOV_B64_IMM_PSEUDO);
@@ -205,5 +245,5 @@ bool AMDGPUPrepareAGPRAllocImpl::run(MachineFunction &MF) {
     }
   }
 
-  return Changed || TiedMFMAs;
+  return Changed;
 }

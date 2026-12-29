@@ -439,6 +439,11 @@ static cl::opt<bool, true> EnableLowerModuleLDS(
     cl::location(AMDGPUTargetMachine::EnableLowerModuleLDS), cl::init(true),
     cl::Hidden);
 
+static cl::opt<bool> EnableMFMATieKilledSrc2(
+    "amdgpu-mfma-tie-killed-src2", cl::Hidden,
+    cl::desc("Tie MFMA vdst to src2 when src2 dies at the instruction"),
+    cl::init(false));
+
 // Scheduler selection is consulted both when creating the scheduler and from
 // overrideSchedPolicy(), so keep the attribute and global command line handling
 // in one helper.
@@ -492,6 +497,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeAMDGPUTarget() {
   initializeAMDGPUAsmPrinterPass(*PR);
   initializeAMDGPUDAGToDAGISelLegacyPass(*PR);
   initializeAMDGPUPrepareAGPRAllocLegacyPass(*PR);
+  initializeAMDGPUTieKilledMFMASrc2LegacyPass(*PR);
   initializeGCNDPPCombineLegacyPass(*PR);
   initializeSILowerI1CopiesLegacyPass(*PR);
   initializeAMDGPUGlobalISelDivergenceLoweringLegacyPass(*PR);
@@ -1662,6 +1668,8 @@ void GCNPassConfig::addOptimizedRegAlloc() {
 
   if (CLOpts.opt_vgpr_liverange)
     insertPass(&MachineLoopInfoID, &SIOptimizeVGPRLiveRangeLegacyID);
+  if (EnableMFMATieKilledSrc2)
+    insertPass(&MachineLoopInfoID, &AMDGPUTieKilledMFMASrc2LegacyID);
 
   // This must be run immediately after phi elimination and before
   // TwoAddressInstructions, otherwise the processing of the tied operand of
@@ -2484,6 +2492,9 @@ Error AMDGPUCodeGenPassBuilder::addOptimizedRegAlloc(PassManagerWrapper &PMW) {
   if (CLOpts.opt_vgpr_liverange)
     insertPass<RequireAnalysisPass<MachineLoopAnalysis, MachineFunction>>(
         SIOptimizeVGPRLiveRangePass());
+  if (EnableMFMATieKilledSrc2)
+    insertPass<RequireAnalysisPass<MachineLoopAnalysis, MachineFunction>>(
+        AMDGPUTieKilledMFMASrc2Pass());
 
   // This must be run immediately after phi elimination and before
   // TwoAddressInstructions, otherwise the processing of the tied operand of
