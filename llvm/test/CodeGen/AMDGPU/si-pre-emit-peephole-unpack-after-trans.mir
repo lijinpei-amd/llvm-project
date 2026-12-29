@@ -1,0 +1,145 @@
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=si-pre-emit-peephole -verify-machineinstrs -o - %s | FileCheck -check-prefix=GFX950 %s
+# RUN: llc -mtriple=amdgpu9.42-amd-amdhsa -run-pass=si-pre-emit-peephole -verify-machineinstrs -o - %s | FileCheck -check-prefix=GFX942 %s
+
+# V_MFMA_F32_32X32X8F16_vgprcd_e64 is XDL_8Pass (VALU/TRANS from cycle 1,
+# PackedCycle = 10). On gfx950, TRANS co-issues with MFMA and occupies 2
+# scheduler-model issue cycles (8 hardware clocks). On gfx942, TRANS remains
+# never-coissue and stops the unpacking scan.
+
+---
+name:            test_unpack_after_trans_fits
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23
+    ; GFX950-LABEL: name: test_unpack_after_trans_fits
+    ; GFX950: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23
+    ; GFX950-NEXT: {{  $}}
+    ; GFX950-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr18 = nofpexcept V_ADD_F32_e64 0, killed $vgpr18, 1, $vgpr22, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr19 = nofpexcept V_ADD_F32_e64 0, killed $vgpr19, 1, $vgpr22, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: S_ENDPGM 0
+    ;
+    ; GFX942-LABEL: name: test_unpack_after_trans_fits
+    ; GFX942: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23
+    ; GFX942-NEXT: {{  $}}
+    ; GFX942-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: S_ENDPGM 0
+    $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0
+...
+
+# 3 TRANS (6 cycles) + 1 VALU (1 cycle) => Cycle = 1 + 6 + 1 = 8;
+# Cycle + 1 = 9 < PackedCycle (10), so the packed add still unpacks on gfx950.
+---
+name:            test_unpack_after_trans_boundary_just_fits
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23, $vgpr26
+    ; GFX950-LABEL: name: test_unpack_after_trans_boundary_just_fits
+    ; GFX950: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23, $vgpr26
+    ; GFX950-NEXT: {{  $}}
+    ; GFX950-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr26 = nofpexcept V_EXP_F32_e32 killed $vgpr26, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr27 = V_MOV_B32_e32 $vgpr22, implicit $exec
+    ; GFX950-NEXT: $vgpr18 = nofpexcept V_ADD_F32_e64 0, killed $vgpr18, 1, $vgpr22, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr19 = nofpexcept V_ADD_F32_e64 0, killed $vgpr19, 1, $vgpr22, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: S_ENDPGM 0
+    ;
+    ; GFX942-LABEL: name: test_unpack_after_trans_boundary_just_fits
+    ; GFX942: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23, $vgpr26
+    ; GFX942-NEXT: {{  $}}
+    ; GFX942-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr26 = nofpexcept V_EXP_F32_e32 killed $vgpr26, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr27 = V_MOV_B32_e32 $vgpr22, implicit $exec
+    ; GFX942-NEXT: $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: S_ENDPGM 0
+    $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    $vgpr26 = nofpexcept V_EXP_F32_e32 killed $vgpr26, implicit $mode, implicit $exec
+    $vgpr27 = V_MOV_B32_e32 $vgpr22, implicit $exec
+    $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0
+...
+
+# 4 TRANS (8 cycles) => Cycle = 1 + 8 = 9; Cycle + 1 = 10 >= PackedCycle (10),
+# so the packed add stays packed on gfx950. One-cycle TRANS accounting would
+# reach Cycle = 5 (5 + 1 < 10) and unpack it.
+---
+name:            test_unpack_after_trans_boundary_stays_packed
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23, $vgpr26, $vgpr27
+    ; GFX950-LABEL: name: test_unpack_after_trans_boundary_stays_packed
+    ; GFX950: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23, $vgpr26, $vgpr27
+    ; GFX950-NEXT: {{  $}}
+    ; GFX950-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr26 = nofpexcept V_EXP_F32_e32 killed $vgpr26, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr27 = nofpexcept V_EXP_F32_e32 killed $vgpr27, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: S_ENDPGM 0
+    ;
+    ; GFX942-LABEL: name: test_unpack_after_trans_boundary_stays_packed
+    ; GFX942: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16, $vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23, $vgpr26, $vgpr27
+    ; GFX942-NEXT: {{  $}}
+    ; GFX942-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr26 = nofpexcept V_EXP_F32_e32 killed $vgpr26, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr27 = nofpexcept V_EXP_F32_e32 killed $vgpr27, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: S_ENDPGM 0
+    $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr16 = nofpexcept V_EXP_F32_e32 killed $vgpr16, implicit $mode, implicit $exec
+    $vgpr17 = nofpexcept V_EXP_F32_e32 killed $vgpr17, implicit $mode, implicit $exec
+    $vgpr26 = nofpexcept V_EXP_F32_e32 killed $vgpr26, implicit $mode, implicit $exec
+    $vgpr27 = nofpexcept V_EXP_F32_e32 killed $vgpr27, implicit $mode, implicit $exec
+    $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0
+...
+
+# FP64 (DPMACC) TRANS keeps the conservative never-coissue barrier on gfx950
+# as well as gfx942.
+---
+name:            test_unpack_after_fp64_trans_stays_packed
+tracksRegLiveness: true
+body:             |
+  bb.0:
+    liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16_vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23
+    ; GFX950-LABEL: name: test_unpack_after_fp64_trans_stays_packed
+    ; GFX950: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16_vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23
+    ; GFX950-NEXT: {{  $}}
+    ; GFX950-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr16_vgpr17 = nofpexcept V_RCP_F64_e32 killed $vgpr16_vgpr17, implicit $mode, implicit $exec
+    ; GFX950-NEXT: $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX950-NEXT: S_ENDPGM 0
+    ;
+    ; GFX942-LABEL: name: test_unpack_after_fp64_trans_stays_packed
+    ; GFX942: liveins: $vgpr20_vgpr21, $vgpr24_vgpr25, $vgpr16_vgpr17, $vgpr18_vgpr19, $vgpr22_vgpr23
+    ; GFX942-NEXT: {{  $}}
+    ; GFX942-NEXT: $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr16_vgpr17 = nofpexcept V_RCP_F64_e32 killed $vgpr16_vgpr17, implicit $mode, implicit $exec
+    ; GFX942-NEXT: $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    ; GFX942-NEXT: S_ENDPGM 0
+    $vgpr0_vgpr1_vgpr2_vgpr3_vgpr4_vgpr5_vgpr6_vgpr7_vgpr8_vgpr9_vgpr10_vgpr11_vgpr12_vgpr13_vgpr14_vgpr15 = V_MFMA_F32_32X32X8F16_vgprcd_e64 $vgpr20_vgpr21, $vgpr24_vgpr25, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr16_vgpr17 = nofpexcept V_RCP_F64_e32 killed $vgpr16_vgpr17, implicit $mode, implicit $exec
+    $vgpr18_vgpr19 = nofpexcept V_PK_ADD_F32 8, killed $vgpr18_vgpr19, 3, $vgpr22_vgpr23, 0, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0
+...

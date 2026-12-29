@@ -861,6 +861,13 @@ void SIPreEmitPeephole::collectUnpackingCandidates(
       unsigned IssueCycles = Resource != SchedModel.getWriteProcResEnd(SC)
                                  ? Resource->ReleaseAtCycle
                                  : 0;
+      // On gfx950, non-DPMACC TRANS occupies 2 scheduler-model issue cycles
+      // (8 clocks), while SIDPGFX950FullSpeedModel models WriteTrans32 with
+      // ReleaseAtCycle=1.
+      if (SIInstrInfo::isTRANS(Instr) &&
+          !AMDGPU::isDPMACCInstruction(Instr.getOpcode()) &&
+          TII->getSubtarget().hasGFX950Insts())
+        IssueCycles = std::max(IssueCycles, 2u);
       Cycle += std::max(IssueCycles, SIInstrInfo::getNumWaitStates(Instr));
       continue;
     }

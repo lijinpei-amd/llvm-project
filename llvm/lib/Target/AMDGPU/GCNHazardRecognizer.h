@@ -119,8 +119,7 @@ private:
   /// Returns stall cycles needed before MI can be issued in the current slot.
   unsigned checkWMMACoexecSlot(const MachineInstr &MI) const;
 
-  /// Check TRANS-after-TRANS hazard. Returns stall cycles if MI is TRANS
-  /// or multi-cycle VALU and a previous TRANS shadow is still active.
+  /// Return the issue delay caused by a previously issued TRANS.
   unsigned checkTRANSHazard(const MachineInstr &MI) const;
 
   /// Check multi-cycle VALU hazard. Returns stall cycles if MI is a VALU
@@ -325,6 +324,8 @@ public:
 
   bool schedulesAsUnpackedVALU(const MachineInstr &MI) const;
   bool emittedUnpackedVALU() const { return EmittedUnpackedVALU; }
+
+  unsigned getPlumbTRANSWait() const;
 
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,

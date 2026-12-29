@@ -251,17 +251,13 @@ void GCNHazardRecognizer::updateTRANSState(const MachineInstr &MI) {
   if (!SIInstrInfo::isTRANS(MI))
     return;
 
-  // Back-to-back TRANS instructions have a 1-cycle hazard.
-  // This is checked via checkTRANSHazard() and does not create a co-exec
-  // window. The TRANS shadow slot allows anything except TRANS and
-  // multi-cycle VALU.
-  // Set to 2: bumpCycle advances to the next pick's cycle (decrementing
-  // by 1 via AdvanceCycle) before the next instruction's hazard check, so
-  // the counter is observed at 1 there. That 1-cycle stall lets the
-  // strategy pick a non-TRANS, non-multi-cycle-VALU candidate to fill the
-  // shadow slot.
+  // AdvanceCycle consumes the issue slot before the next hazard check.
   CyclesUntilTRANS = 2;
-  LLVM_DEBUG(dbgs() << "    TRANS hazard set: CyclesUntilTRANS=2\n");
+  if (Mode == OperatingMode::Plumb && ST.hasGFX950Insts() &&
+      AMDGPU::isDPMACCInstruction(MI.getOpcode()))
+    CyclesUntilTRANS = 4;
+  LLVM_DEBUG(dbgs() << "    TRANS hazard set: CyclesUntilTRANS="
+                    << CyclesUntilTRANS << '\n');
 }
 
 void GCNHazardRecognizer::updateMultiCycleVALUState(const MachineInstr &MI) {
@@ -295,9 +291,20 @@ GCNHazardRecognizer::getCoExecMaskForMI(const MachineInstr &MI,
   return AMDGPU::getCoExecMask(AMDGPU::classifyFlavor(MI, TII));
 }
 
+unsigned GCNHazardRecognizer::getPlumbTRANSWait() const {
+  return Mode == OperatingMode::Plumb && ST.hasGFX950Insts()
+             ? CyclesUntilTRANS
+             : 0;
+}
+
 unsigned GCNHazardRecognizer::checkTRANSHazard(const MachineInstr &MI) const {
   if (!CyclesUntilTRANS)
     return 0;
+
+  // On gfx950, Plumb schedules a single wave whose issue slots are occupied
+  // for the full TRANS interval.
+  if (getPlumbTRANSWait())
+    return CyclesUntilTRANS;
 
   // Only TRANS and multi-cycle VALU are blocked by the TRANS shadow.
   if (SIInstrInfo::isTRANS(MI))
@@ -539,16 +546,17 @@ GCNHazardRecognizer::getHazardType(SUnit *SU, int Stalls) {
   // the scheduler, track possible stalls from hazards but don't insert noops.
   auto HazardType = isHazardRecognizerMode() ? NoopHazard : Hazard;
 
+  if (isSchedulerMode() && checkTRANSHazard(*MI) > 0)
+    return Hazard;
+
   if (MI->isBundle())
-   return NoHazard;
+    return NoHazard;
 
   // Check co-execution slot hazards and pipeline stalls in scheduler modes.
   if (isSchedulerMode()) {
     if (checkMultiShadowHazard(*MI) > 0)
       return Hazard;
     if (checkWMMACoexecSlot(*MI) > 0)
-      return Hazard;
-    if (checkTRANSHazard(*MI) > 0)
       return Hazard;
     if (checkMultiCycleVALUHazard(*MI) > 0)
       return Hazard;

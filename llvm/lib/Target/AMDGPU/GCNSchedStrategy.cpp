@@ -1355,6 +1355,8 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
     Top.bumpCycle(Top.getCurrCycle() + 1);
   }
   NextFreeCycle = Top.getCurrCycle();
+  if (CoExecHazard)
+    NextFreeCycle += CoExecHazard->getPlumbTRANSWait();
 }
 
 void GCNPlumbSchedStrategy::finalizeSchedule(LiveIntervals &LIS) {
