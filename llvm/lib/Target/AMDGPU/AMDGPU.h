@@ -568,6 +568,9 @@ extern char &SIOptimizeExecMaskingPreRAID;
 void initializeSIOptimizeVGPRLiveRangeLegacyPass(PassRegistry &);
 extern char &SIOptimizeVGPRLiveRangeLegacyID;
 
+void initializeSIVGPRLiveThroughToAGPRLegacyPass(PassRegistry &);
+extern char &SIVGPRLiveThroughToAGPRLegacyID;
+
 void initializeAMDGPUAnnotateUniformValuesLegacyPass(PassRegistry &);
 extern char &AMDGPUAnnotateUniformValuesLegacyPassID;
 

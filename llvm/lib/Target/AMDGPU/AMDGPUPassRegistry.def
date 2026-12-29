@@ -171,5 +171,6 @@ MACHINE_FUNCTION_PASS("si-post-ra-16bit-mov-folding", SIPostRA16BitMovFoldingPas
 MACHINE_FUNCTION_PASS("si-pre-allocate-wwm-regs", SIPreAllocateWWMRegsPass())
 MACHINE_FUNCTION_PASS("si-pre-emit-peephole", SIPreEmitPeepholePass())
 MACHINE_FUNCTION_PASS("si-shrink-instructions", SIShrinkInstructionsPass())
+MACHINE_FUNCTION_PASS("si-vgpr-live-through-to-agpr", SIVGPRLiveThroughToAGPRPass())
 MACHINE_FUNCTION_PASS("si-wqm", SIWholeQuadModePass())
 #undef MACHINE_FUNCTION_PASS

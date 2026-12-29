@@ -284,6 +284,9 @@ defm : OptionalBoolField<"amdgpu-sramecc",
   "Force amdgpu.sramecc for testing">;
 defm : BoolField<"amdgpu-use-ssa-machine-scheduler", "false",
   "Use the machine scheduler in SSA mode">;
+defm : BoolField<"amdgpu-vgpr-live-through-to-agpr", "false",
+  "Keep VGPRs that live through a loop without accesses in AGPRs (gfx950, "
+  "ignored with the SSA machine scheduler)">;
 defm : OptionalBoolField<"amdgpu-xnack",
   "Force amdgpu.xnack value for testing">;
 

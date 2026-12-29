@@ -69,6 +69,7 @@
 #include "SIPostRABundler.h"
 #include "SIPreAllocateWWMRegs.h"
 #include "SIShrinkInstructions.h"
+#include "SIVGPRLiveThroughToAGPR.h"
 #include "SIWholeQuadMode.h"
 #include "TargetInfo/AMDGPUTargetInfo.h"
 #include "Utils/AMDGPUBaseInfo.h"
@@ -98,6 +99,7 @@
 #include "llvm/CodeGen/RegAllocGreedyPass.h"
 #include "llvm/CodeGen/RegAllocRegistry.h"
 #include "llvm/CodeGen/RegAllocScoringPass.h"
+#include "llvm/CodeGen/RegisterCoalescerPass.h"
 #include "llvm/CodeGen/RenameIndependentSubregs.h"
 #include "llvm/CodeGen/ShadowStackGCLowering.h"
 #include "llvm/CodeGen/StackMapLivenessAnalysis.h"
@@ -512,6 +514,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeAMDGPUTarget() {
   initializeSIShrinkInstructionsLegacyPass(*PR);
   initializeSIOptimizeExecMaskingPreRALegacyPass(*PR);
   initializeSIOptimizeVGPRLiveRangeLegacyPass(*PR);
+  initializeSIVGPRLiveThroughToAGPRLegacyPass(*PR);
   initializeAMDGPUNextUseAnalysisLegacyPassPass(*PR);
   initializeAMDGPUNextUseAnalysisPrinterLegacyPassPass(*PR);
   initializeSILoadStoreOptimizerLegacyPass(*PR);
@@ -1700,6 +1703,10 @@ void GCNPassConfig::addOptimizedRegAlloc() {
   // SI_ELSE will introduce a copy of the tied operand source after the else.
   insertPass(&PHIEliminationID, &SILowerControlFlowLegacyID);
 
+  // The SSA machine scheduler has already run at this point.
+  if (CLOpts.vgpr_live_through_to_agpr && !CLOpts.use_ssa_machine_scheduler)
+    insertPass(&RegisterCoalescerID, &SIVGPRLiveThroughToAGPRLegacyID);
+
   if (CLOpts.enable_rewrite_partial_reg_uses)
     insertPass(&RenameIndependentSubregsID, &GCNRewritePartialRegUsesID);
 
@@ -2538,6 +2545,10 @@ Error AMDGPUCodeGenPassBuilder::addOptimizedRegAlloc(PassManagerWrapper &PMW) {
   // TwoAddressInstructions, otherwise the processing of the tied operand of
   // SI_ELSE will introduce a copy of the tied operand source after the else.
   insertPass<PHIEliminationPass>(SILowerControlFlowPass());
+
+  // The SSA machine scheduler has already run at this point.
+  if (CLOpts.vgpr_live_through_to_agpr && !Opt.EnableSSAMachineScheduler)
+    insertPass<RegisterCoalescerPass>(SIVGPRLiveThroughToAGPRPass());
 
   if (CLOpts.enable_rewrite_partial_reg_uses)
     insertPass<RenameIndependentSubregsPass>(GCNRewritePartialRegUsesPass());
