@@ -20,6 +20,7 @@ def WriteBranch : SchedWrite;
 def WriteExport : SchedWrite;
 def WriteLDS    : SchedWrite;
 def WriteLDSRead : SchedWrite;
+def WritePermlane32SwapTwoIssue : SchedWrite;
 def WriteSALU   : SchedWrite;
 def WriteSALUAdd64 : SchedWrite;
 def WriteSALUAdd64SCC : SchedWrite;
@@ -332,6 +333,12 @@ def : InstRW<[WriteSALUAdd64, WriteSALUAdd64SCC],
 let RetireOOO = 1 in
 def : HWWriteRes<WriteLDSRead, [HWLGKM], 16>;
 def : InstRW<[WriteLDSRead], (instregex "^DS_READ")>;
+
+// The e32 swap occupies two same-wave issue slots, even before a SALU op.
+let RetireOOO = 1, NumMicroOps = 2 in
+def : HWVALUWriteRes<WritePermlane32SwapTwoIssue, 1>;
+def : InstRW<[WritePermlane32SwapTwoIssue, WriteVALUDummy],
+             (instregex "^V_PERMLANE32_SWAP_B32_e32($|_)")>;
 
 def : HWVALUWriteRes<WriteFloatFMA,    1>;
 def : HWVALUWriteRes<WriteDouble,      1>;
