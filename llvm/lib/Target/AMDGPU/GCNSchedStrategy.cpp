@@ -956,6 +956,11 @@ static cl::opt<unsigned> PlumbLDSReadSlack(
     cl::desc("Keep gfx950 LDS reads inside MFMA issue windows in Plumb while "
              "the first dependent MFMA is at least this many MFMAs away"));
 
+static cl::opt<bool> PlumbPreSchedPressureRelief(
+    "amdgpu-plumb-pre-sched-pressure-relief", cl::Hidden, cl::init(false),
+    cl::desc("Prefer ready VGPR relief in gfx950 Plumb regions whose "
+             "pre-schedule vector pressure exceeds their occupancy budget"));
+
 static constexpr unsigned ClocksPerSchedCycle = 4;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
 
@@ -1241,9 +1246,54 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
   RetryStalledTopPick = true;
 }
 
+static bool hasPlumbRegionPressureExcess(ScheduleDAGMI &DAG,
+                                         unsigned ArchBank, unsigned AccBank) {
+  const auto &ST = DAG.MF.getSubtarget<GCNSubtarget>();
+  const auto &MFI = *DAG.MF.getInfo<SIMachineFunctionInfo>();
+  const unsigned Waves = MFI.getWavesPerEU().first;
+  const unsigned TotalBudget =
+      ST.getMaxNumVGPRs(Waves, MFI.getDynamicVGPRBlockSize());
+  const unsigned ArchBudget = std::min(ArchBank, TotalBudget);
+  const unsigned AccBudget = std::min(AccBank, TotalBudget);
+
+  auto Begin = DAG.begin(), End = DAG.end();
+  unsigned ArchPeak = 0, AccPeak = 0, TotalPeak = 0;
+  auto Record = [&](const GCNRegPressure &RP) {
+    // Track the fixed banks and the combined allocation independently.
+    // Flexible AVGPR lanes count only toward the combined budget.
+    ArchPeak = std::max(ArchPeak, RP.getNumRegs(GCNRegPressure::VGPR));
+    AccPeak = std::max(AccPeak, RP.getNumRegs(GCNRegPressure::AGPR));
+    auto [V, A] = RP.getBankedVGPRNum(ArchBank, AccBank);
+    TotalPeak =
+        std::max(TotalPeak, GCNRegPressure::getBankedUnifiedVGPRNum(V, A));
+  };
+  GCNUpwardRPTracker RPT(*DAG.getLIS());
+  RPT.reset(*skipDebugInstructionsBackward(std::prev(End), Begin));
+  Record(RPT.getPressure());
+  RPT.setPressureCallback(Record);
+  for (auto I = End; I != Begin;)
+    RPT.recede(*--I);
+
+  bool Excess =
+      ArchPeak > ArchBudget || AccPeak > AccBudget || TotalPeak > TotalBudget;
+  DEBUG_WITH_TYPE("plumb-pressure-relief", {
+    dbgs() << DAG.MF.getName() << ":%bb." << Begin->getParent()->getNumber()
+           << ": waves/EU=" << Waves << " VGPR=" << ArchPeak << '/' << ArchBudget
+           << " AGPR=" << AccPeak << '/' << AccBudget << " combined="
+           << TotalPeak << '/' << TotalBudget << " relief=" << Excess << '\n';
+  });
+  return Excess;
+}
+
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  // Plumb only runs the initial scheduling stage, so the region is still in
+  // input order here. Freeze the decision before making any picks.
+  PreferVGPRRelief = PlumbPreSchedPressureRelief && ST.hasGFX950Insts() &&
+                     DAG->getLIS() && DAG->begin() != DAG->end() &&
+                     hasPlumbRegionPressureExcess(*DAG, ArchVGPRBankLimit,
+                                                  AGPRBankLimit);
   CoExecHazard = nullptr;
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
     auto Recognizer = std::make_unique<GCNHazardRecognizer>(
@@ -1415,6 +1465,36 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
     if (tryLess(Zone->getLatencyStallCycles(TryCand.SU),
                 Zone->getLatencyStallCycles(Cand.SU), TryCand, Cand, Stall))
       return TryCand.Reason != NoCand;
+
+    if (PreferVGPRRelief && Zone->isTop() && DAG->isTrackingPressure()) {
+      const auto &Tracker = DAG->getTopRPTracker();
+      const auto *SRI = static_cast<const SIRegisterInfo *>(TRI);
+      auto Relief = [&](SUnit *SU) -> unsigned {
+        if (SU->TopReadyCycle > Zone->getCurrCycle())
+          return 0;
+        unsigned Before, After;
+        if (useGCNTrackers()) {
+          Before = DownwardTracker.getPressure().getNumRegs(GCNRegPressure::VGPR);
+          After = getGCNTrackerPressure(true, SU, SRI)
+                      .getNumRegs(GCNRegPressure::VGPR);
+        } else {
+          constexpr unsigned Set = AMDGPU::RegisterPressureSets::VGPR_32;
+          Before = Tracker.getRegSetPressureAtPos()[Set];
+          std::vector<unsigned> Pressure, Peak;
+          getRegisterPressures(true, Tracker, SU, Pressure, Peak);
+          After = Pressure[Set];
+        }
+        return Before > After ? Before - After : 0;
+      };
+      const unsigned TryRelief = Relief(TryCand.SU), CandRelief = Relief(Cand.SU);
+      if (tryGreater(TryRelief, CandRelief, TryCand, Cand, RegExcess)) {
+        DEBUG_WITH_TYPE("plumb-pressure-relief",
+                        dbgs() << "VGPR relief: SU(" << TryCand.SU->NodeNum
+                               << ") " << TryRelief << " vs SU("
+                               << Cand.SU->NodeNum << ") " << CandRelief << '\n');
+        return TryCand.Reason != NoCand;
+      }
+    }
 
     if (LDSReadHazard && LDSReadHazard->prefersRead() &&
         tryGreater(isDSRead(*TryCand.SU->getInstr()),

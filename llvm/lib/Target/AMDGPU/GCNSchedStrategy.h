@@ -253,6 +253,7 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   GCNHazardRecognizer *CoExecHazard = nullptr;
   PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
   bool PlaceLDSWaits = false;
+  bool PreferVGPRRelief = false;
   SmallVector<unsigned> LGKMCycles;
   DenseMap<const SUnit *, unsigned> ReadIndex;
   SmallVector<LDSWaitSlot> WaitSlots;
