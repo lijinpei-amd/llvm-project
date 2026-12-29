@@ -110,6 +110,7 @@
 ; GCN-O0-NEXT:        Slot index numbering
 ; GCN-O0-NEXT:        Live Interval Analysis
 ; GCN-O0-NEXT:        SI Whole Quad Mode
+; GCN-O0-NEXT:        AMDGPU Expand Scalar Add64
 ; GCN-O0-NEXT:        AMDGPU PreRA Hazard Recognizer
 ; GCN-O0-NEXT:        AMDGPU Pre-RA Long Branch Reg
 ; GCN-O0-NEXT:        Machine Register Class Info Analysis
@@ -359,6 +360,7 @@
 ; GCN-O1-NEXT:        Machine Instruction Scheduler
 ; GCN-O1-NEXT:        SI Whole Quad Mode
 ; GCN-O1-NEXT:        SI optimize exec mask operations pre-RA
+; GCN-O1-NEXT:        AMDGPU Expand Scalar Add64
 ; GCN-O1-NEXT:        AMDGPU PreRA Hazard Recognizer
 ; GCN-O1-NEXT:        AMDGPU Pre-RA Long Branch Reg
 ; GCN-O1-NEXT:        Machine Cycle Info Analysis
@@ -684,6 +686,7 @@
 ; GCN-O1-OPTS-NEXT:        AMDGPU Pre-RA optimizations
 ; GCN-O1-OPTS-NEXT:        SI Whole Quad Mode
 ; GCN-O1-OPTS-NEXT:        SI optimize exec mask operations pre-RA
+; GCN-O1-OPTS-NEXT:        AMDGPU Expand Scalar Add64
 ; GCN-O1-OPTS-NEXT:        AMDGPU PreRA Hazard Recognizer
 ; GCN-O1-OPTS-NEXT:        AMDGPU Pre-RA Long Branch Reg
 ; GCN-O1-OPTS-NEXT:        Machine Cycle Info Analysis
@@ -1014,6 +1017,7 @@
 ; GCN-O2-NEXT:        SI Whole Quad Mode
 ; GCN-O2-NEXT:        SI optimize exec mask operations pre-RA
 ; GCN-O2-NEXT:        SI Form memory clauses
+; GCN-O2-NEXT:        AMDGPU Expand Scalar Add64
 ; GCN-O2-NEXT:        AMDGPU PreRA Hazard Recognizer
 ; GCN-O2-NEXT:        AMDGPU Pre-RA Long Branch Reg
 ; GCN-O2-NEXT:        Machine Cycle Info Analysis
@@ -1359,6 +1363,7 @@
 ; GCN-O3-NEXT:        SI Whole Quad Mode
 ; GCN-O3-NEXT:        SI optimize exec mask operations pre-RA
 ; GCN-O3-NEXT:        SI Form memory clauses
+; GCN-O3-NEXT:        AMDGPU Expand Scalar Add64
 ; GCN-O3-NEXT:        AMDGPU PreRA Hazard Recognizer
 ; GCN-O3-NEXT:        AMDGPU Pre-RA Long Branch Reg
 ; GCN-O3-NEXT:        Machine Cycle Info Analysis

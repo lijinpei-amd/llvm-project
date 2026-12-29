@@ -660,6 +660,9 @@ extern char &GCNNSAReassignID;
 void initializeGCNPreRALongBranchRegLegacyPass(PassRegistry &);
 extern char &GCNPreRALongBranchRegID;
 
+void initializeAMDGPUExpandScalarAdd64LegacyPass(PassRegistry &);
+extern char &AMDGPUExpandScalarAdd64LegacyID;
+
 void initializeGCNPreRAOptimizationsLegacyPass(PassRegistry &);
 extern char &GCNPreRAOptimizationsID;
 

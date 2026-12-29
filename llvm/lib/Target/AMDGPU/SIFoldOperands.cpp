@@ -1251,6 +1251,12 @@ bool SIFoldOperandsImpl::foldOperand(
   if (isTemporallyDivergentUse(OpToFold, *UseMI))
     return Changed;
 
+  // Keep one register operand so the late SALU split needs no extra moves.
+  if (ST->hasGFX950Insts() && UseMI->getOpcode() == AMDGPU::S_ADD_U64_PSEUDO &&
+      OpToFold.isImm() && (UseOpIdx == 1 || UseOpIdx == 2) &&
+      UseMI->getOperand(3 - UseOpIdx).isImm())
+    return Changed;
+
   // FIXME: Fold operands with subregs.
   if (UseOp->isReg() && OpToFold.isReg()) {
     if (UseOp->isImplicit())

@@ -1,0 +1,53 @@
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=si-fold-operands %s -o %t.mir
+# RUN: FileCheck %s --check-prefix=FOLD < %t.mir
+# RUN: llc -verify-machineinstrs -mtriple=amdgpu9.50-amd-amdhsa -run-pass=amdgpu-expand-scalar-add64 %t.mir -o - | FileCheck %s --check-prefix=SPLIT
+# RUN: llc -verify-machineinstrs -mtriple=amdgpu9.50-amd-amdhsa -start-after=machine-scheduler -filetype=obj %t.mir -o %t.o
+# RUN: llvm-objdump -d --mcpu=gfx950 %t.o | FileCheck %s --check-prefix=OBJ
+
+--- |
+  define amdgpu_kernel void @fold_literals() { ret void }
+  define amdgpu_kernel void @literal_pair() { ret void }
+...
+---
+name: fold_literals
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+  stackPtrOffsetReg: '$sgpr32'
+body: |
+  bb.0:
+    %0:sreg_64 = S_MOV_B64 4607182418800017408
+    %1:sreg_64 = S_MOV_B64 4602678819172646912
+    %2:sreg_64 = S_ADD_U64_PSEUDO %0, %1, implicit-def dead $scc
+    $sgpr0_sgpr1 = COPY %2
+    S_ENDPGM 0, implicit $sgpr0_sgpr1
+...
+
+# FOLD-LABEL: name: fold_literals
+# FOLD-NOT: S_ADD_U64_PSEUDO 4607182418800017408, 4602678819172646912
+# FOLD: S_ENDPGM
+# OBJ-LABEL: <fold_literals>:
+# OBJ: s_add_u32
+# OBJ-NEXT: s_addc_u32 {{s[0-9]+, (s[0-9]+, 0x3fe00000|0x3ff00000, s[0-9]+)}}
+
+---
+name: literal_pair
+tracksRegLiveness: true
+machineFunctionInfo:
+  isEntryFunction: true
+  stackPtrOffsetReg: '$sgpr32'
+body: |
+  bb.0:
+    %0:sreg_64 = S_ADD_U64_PSEUDO 4607182418800017408, 4602678819172646912, implicit-def dead $scc
+    $sgpr0_sgpr1 = COPY %0
+    S_ENDPGM 0, implicit $sgpr0_sgpr1
+...
+
+# SPLIT-LABEL: name: literal_pair
+# SPLIT: [[LIT:%[0-9]+]]:sreg_32 = S_MOV_B32 1071644672
+# SPLIT-NEXT: {{.*}} S_ADD_U32 0, 0, implicit-def $scc
+# SPLIT-NEXT: {{.*}} S_ADDC_U32 1072693248, [[LIT]], implicit-def dead $scc, implicit $scc
+# OBJ-LABEL: <literal_pair>:
+# OBJ: s_mov_b32 [[LIT:s[0-9]+]], 0x3fe00000
+# OBJ-NEXT: s_add_u32
+# OBJ-NEXT: s_addc_u32 {{s[0-9]+}}, 0x3ff00000, [[LIT]]

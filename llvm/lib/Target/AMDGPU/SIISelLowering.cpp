@@ -7076,9 +7076,12 @@ SITargetLowering::EmitInstrWithCustomInserter(MachineInstr &MI,
     return BB;
   }
   case AMDGPU::S_ADD_U64_PSEUDO:
-  case AMDGPU::S_SUB_U64_PSEUDO: {
+    if (ST.hasGFX950Insts() &&
+        MF->getTarget().getOptLevel() != CodeGenOptLevel::None)
+      return BB;
+    [[fallthrough]];
+  case AMDGPU::S_SUB_U64_PSEUDO:
     return expand64BitScalarArithmetic(MI, BB);
-  }
   case AMDGPU::V_ADD_U64_PSEUDO:
   case AMDGPU::V_SUB_U64_PSEUDO: {
     bool IsAdd = (MI.getOpcode() == AMDGPU::V_ADD_U64_PSEUDO);

@@ -30,6 +30,7 @@
 #include "AMDGPUMacroFusion.h"
 #include "AMDGPUNextUseAnalysis.h"
 #include "AMDGPUPerfHintAnalysis.h"
+#include "AMDGPUExpandScalarAdd64.h"
 #include "AMDGPUPreRAHazardRecognizer.h"
 #include "AMDGPUPreloadKernArgProlog.h"
 #include "AMDGPUPrepareAGPRAlloc.h"
@@ -527,6 +528,7 @@ extern "C" LLVM_ABI LLVM_EXTERNAL_VISIBILITY void LLVMInitializeAMDGPUTarget() {
   initializeAMDGPUPostLegalizerCombinerLegacyPass(*PR);
   initializeAMDGPUPreLegalizerCombinerLegacyPass(*PR);
   initializeAMDGPURegBankCombinerLegacyPass(*PR);
+  initializeAMDGPUExpandScalarAdd64LegacyPass(*PR);
   initializeAMDGPUPreRAHazardRecognizerLegacyPass(*PR);
   initializeAMDGPUPromoteAllocaPass(*PR);
   initializeAMDGPUCodeGenPreparePass(*PR);
@@ -1789,6 +1791,7 @@ void GCNPassConfig::addRegAssignAndRewriteFast() {
   if (!usingDefaultRegAlloc())
     reportFatalUsageError(RegAllocOptNotSupportedMessage);
 
+  addPass(&AMDGPUExpandScalarAdd64LegacyID);
   addPass(&AMDGPUPreRAHazardRecognizerLegacyID);
 
   addPass(&GCNPreRALongBranchRegID);
@@ -1815,6 +1818,7 @@ void GCNPassConfig::addRegAssignAndRewriteOptimized() {
   if (!usingDefaultRegAlloc())
     reportFatalUsageError(RegAllocOptNotSupportedMessage);
 
+  addPass(&AMDGPUExpandScalarAdd64LegacyID);
   addPass(&AMDGPUPreRAHazardRecognizerLegacyID);
 
   addPass(&GCNPreRALongBranchRegID);
@@ -2485,6 +2489,7 @@ Error AMDGPUCodeGenPassBuilder::addRegAssignAndRewriteFast(
   if (auto Err = validateRegAllocOptions())
     return Err;
 
+  addMachineFunctionPass(AMDGPUExpandScalarAdd64Pass(), PMW);
   addMachineFunctionPass(AMDGPUPreRAHazardRecognizerPass(), PMW);
 
   addMachineFunctionPass(GCNPreRALongBranchRegPass(), PMW);
@@ -2574,6 +2579,7 @@ Error AMDGPUCodeGenPassBuilder::addRegAssignAndRewriteOptimized(
   if (auto Err = validateRegAllocOptions())
     return Err;
 
+  addMachineFunctionPass(AMDGPUExpandScalarAdd64Pass(), PMW);
   addMachineFunctionPass(AMDGPUPreRAHazardRecognizerPass(), PMW);
 
   addMachineFunctionPass(GCNPreRALongBranchRegPass(), PMW);

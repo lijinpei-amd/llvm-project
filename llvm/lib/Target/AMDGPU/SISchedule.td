@@ -21,6 +21,8 @@ def WriteExport : SchedWrite;
 def WriteLDS    : SchedWrite;
 def WriteLDSRead : SchedWrite;
 def WriteSALU   : SchedWrite;
+def WriteSALUAdd64 : SchedWrite;
+def WriteSALUAdd64SCC : SchedWrite;
 def WriteSMEM   : SchedWrite;
 def WriteVMEM   : SchedWrite;
 def WriteBarrier : SchedWrite;
@@ -319,6 +321,13 @@ def : InstRW<[Write8PassMAI,   MIMFMARead], (instregex "^V_SMFMAC_.32_32X32X")>;
 
 let SchedModel = SIDPGFX950FullSpeedModel in {
 defm : SICommonWriteRes<0, HWXDLGFX950>;
+
+let ReleaseAtCycles = [2], NumMicroOps = 2 in
+def : HWWriteRes<WriteSALUAdd64, [HWSALU], 2>;
+let NumMicroOps = 0 in
+def : HWWriteRes<WriteSALUAdd64SCC, [], 2>;
+def : InstRW<[WriteSALUAdd64, WriteSALUAdd64SCC],
+             (instregex "^S_ADD_U64_PSEUDO$")>;
 
 let RetireOOO = 1 in
 def : HWWriteRes<WriteLDSRead, [HWLGKM], 16>;
