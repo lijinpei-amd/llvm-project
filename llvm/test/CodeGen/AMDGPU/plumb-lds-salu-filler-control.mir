@@ -1,0 +1,30 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard=false -amdgpu-plumb-lds-read-issue -amdgpu-plumb-lds-no-issue-preference \
+# RUN:   -amdgpu-plumb-lds-salu-filler -debug-only=plumb-lds-filler \
+# RUN:   -verify-machineinstrs %s -o - 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard=false -amdgpu-plumb-lds-read-issue -amdgpu-plumb-lds-no-issue-preference \
+# RUN:   -debug-only=plumb-lds-filler -verify-machineinstrs %s -o - 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not=PLUMBFILL
+
+# CHECK: PLUMBFILL insert c2 SU(1) SU(2) SU(3)
+# CHECK-NEXT: PLUMBFILL resume c3 SU(3)
+# OFF: DS_READ_B32_gfx9 {{.*}} 0, 0
+# OFF-NEXT: {{.*}} DS_READ_B32_gfx9 {{.*}} 4, 0
+# CHECK: DS_READ_B32_gfx9 {{.*}} 0, 0
+# CHECK-NEXT: {{.*}} S_MOV_B32 1
+# CHECK-NEXT: {{.*}} DS_READ_B32_gfx9 {{.*}} 4, 0
+
+---
+name: vmem_then_read_then_salu
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0_vgpr1, $vgpr2, $exec
+    %0:vgpr_32 = GLOBAL_LOAD_DWORD $vgpr0_vgpr1, 0, 0, implicit $exec :: (load (s32), addrspace 1)
+    %1:vgpr_32 = DS_READ_B32_gfx9 $vgpr2, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    %2:sreg_32 = S_MOV_B32 1
+    %3:vgpr_32 = DS_READ_B32_gfx9 $vgpr2, 4, 0, implicit $exec :: (load (s32), addrspace 3)
+    S_ENDPGM 0, implicit %0, implicit %1, implicit %2, implicit %3
+...

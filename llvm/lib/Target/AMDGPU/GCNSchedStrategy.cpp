@@ -481,7 +481,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
                                          const CandPolicy &ZonePolicy,
                                          const RegPressureTracker &RPTracker,
                                          SchedCandidate &Cand, bool &IsPending,
-                                         bool IsBottomUp, bool ReadyNowOnly) {
+                                         bool IsBottomUp, bool ReadyNowOnly,
+                                         function_ref<bool(SUnit *)> Filter) {
   const SIRegisterInfo *SRI = static_cast<const SIRegisterInfo *>(TRI);
   ArrayRef<unsigned> Pressure = RPTracker.getRegSetPressureAtPos();
   unsigned SGPRPressure = 0;
@@ -505,7 +506,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
   LLVM_DEBUG(dbgs() << "Available Q:\n");
   ReadyQueue &AQ = Zone.Available;
   for (SUnit *SU : AQ) {
-    if (ReadyNowOnly && SU->TopReadyCycle > Zone.getCurrCycle())
+    if ((ReadyNowOnly && SU->TopReadyCycle > Zone.getCurrCycle()) ||
+        (Filter && !Filter(SU)))
       continue;
 
     SchedCandidate TryCand(ZonePolicy);
@@ -651,9 +653,13 @@ SUnit *GCNSchedStrategy::pickNodeBidirectional(bool &IsTopNode,
   return Cand.SU;
 }
 
-// This function is mostly cut and pasted from
-// GenericScheduler::pickNode()
 SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
+  return pickNodeImpl(IsTopNode, nullptr);
+}
+
+// This function is mostly cut and pasted from GenericScheduler::pickNode().
+SUnit *GCNSchedStrategy::pickNodeImpl(
+    bool &IsTopNode, function_ref<SUnit *(SUnit *)> RewriteTopPick) {
   if (DAG->top() == DAG->bottom()) {
     assert(Top.Available.empty() && Top.Pending.empty() &&
            Bot.Available.empty() && Bot.Pending.empty() && "ReadyQ garbage");
@@ -740,6 +746,10 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
     Zone.releasePending();
   }
 
+  return takeReadyPick(IsTopNode && RewriteTopPick ? RewriteTopPick(SU) : SU);
+}
+
+SUnit *GCNSchedStrategy::takeReadyPick(SUnit *SU) {
   if (SU->isTopReady())
     Top.removeReady(SU);
   if (SU->isBottomReady())
@@ -965,6 +975,14 @@ static cl::opt<bool> PlumbLDSReadIssue(
     cl::desc("Model gfx950 LDS read issue and prefer LDS reads after VALU in "
              "Plumb"));
 
+static cl::opt<bool> PlumbLDSNoIssuePreference(
+    "amdgpu-plumb-lds-no-issue-preference", cl::Hidden, cl::init(false),
+    cl::desc("Disable LDS issue preferences without changing issue hazards"));
+
+static cl::opt<bool> PlumbLDSSALUFiller(
+    "amdgpu-plumb-lds-salu-filler", cl::Hidden, cl::init(false),
+    cl::desc("Try a ready scalar ALU between consecutive Plumb LDS reads"));
+
 static cl::opt<bool> PlumbLDSDMAIssue(
     "amdgpu-plumb-lds-dma-issue", cl::Hidden, cl::init(false),
     cl::desc("Apply the gfx950 VALU to LDS issue gap to LDS DMA loads in "
@@ -974,6 +992,16 @@ static cl::opt<unsigned> PlumbLDSReadLatency(
     "amdgpu-plumb-lds-read-latency", cl::Hidden, cl::init(0),
     cl::desc("Minimum clocks between a gfx950 LDS read and its users in "
              "Plumb"));
+
+static cl::opt<unsigned> PlumbLDSReadWaitLatency(
+    "amdgpu-plumb-lds-read-wait-latency", cl::Hidden, cl::init(0),
+    cl::desc("Minimum scheduler cycles for direct barrier edges from gfx950 "
+             "Plumb DS reads to a standalone lgkmcnt(0) wait"));
+
+static cl::opt<unsigned> PlumbMHABB33DSReadSpacing(
+    "amdgpu-plumb-mha-bb33-ds-read-spacing", cl::Hidden, cl::init(0),
+    cl::desc("Minimum scheduler cycles between adjacent B128 DS reads in "
+             "gfx950 Plumb gluon_attn_fwd bb.33"));
 
 static cl::opt<bool> PlumbLDSWaitSlots(
     "amdgpu-plumb-lds-wait-slots", cl::Hidden, cl::init(false),
@@ -989,12 +1017,77 @@ static cl::opt<bool> PlumbPreSchedPressureRelief(
     cl::desc("Prefer ready VGPR relief in gfx950 Plumb regions whose "
              "pre-schedule vector pressure exceeds their occupancy budget"));
 
+static cl::opt<bool> KeepMHARegion36Schedule(
+    "amdgpu-keep-mha-bb36-schedule", cl::Hidden, cl::init(false),
+    cl::desc("Keep the full gfx950 Plumb pre-RA schedule of gluon_attn_fwd "
+             "bb.36"));
+
+static cl::opt<bool> PlumbForceMHARelief(
+    "amdgpu-plumb-force-mha-bb33-bb36-pressure-relief", cl::Hidden,
+    cl::init(false),
+    cl::desc("Override the Plumb pre-schedule pressure gate in MHA bb.33 and "
+             "bb.36 (requires -amdgpu-plumb-pre-sched-pressure-relief)"));
+
+static cl::opt<unsigned> PlumbReliefMinLiveFixedVGPR(
+    "amdgpu-plumb-relief-min-live-fixed-vgpr", cl::Hidden, cl::init(0),
+    cl::desc("Minimum live fixed VGPR pressure for Plumb ready-VGPR relief"));
+
+static cl::opt<bool> PlumbMHABB36IgnoreReliefFloor(
+    "amdgpu-plumb-mha-bb36-ignore-relief-floor", cl::Hidden, cl::init(false),
+    cl::desc("Allow ready-VGPR relief below the live floor in MHA bb.36"));
+
+static cl::opt<bool> PlumbMHABB33DisableRelief(
+    "amdgpu-plumb-mha-bb33-disable-relief", cl::Hidden, cl::init(false),
+    cl::desc("Disable ready-VGPR relief in MHA bb.33"));
+
+// These controls reproduce the selected MHA lowering. Block numbers are not
+// a scheduling criterion outside these opt-in compatibility paths.
+static bool isMHARegion(const MachineBasicBlock &MBB, int Number) {
+  return MBB.getNumber() == Number &&
+         MBB.getParent()->getName() == "gluon_attn_fwd";
+}
+
+static unsigned getPlumbReliefFloor(const MachineBasicBlock &MBB) {
+  if (PlumbMHABB36IgnoreReliefFloor && isMHARegion(MBB, 36))
+    return 0;
+  return PlumbReliefMinLiveFixedVGPR;
+}
+
 static constexpr unsigned ClocksPerSchedCycle = 4;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
 
 static bool isDSRead(const MachineInstr &MI) {
   return SIInstrInfo::isDS(MI) && MI.mayLoad() && !MI.mayStore();
 }
+
+static bool isPlumbSALU(const MachineInstr &MI) {
+  return MI.getOpcode() != AMDGPU::ATOMIC_FENCE &&
+         MI.getOpcode() != AMDGPU::ASYNCMARK && SIInstrInfo::isHWSALU(MI);
+}
+
+class PlumbMHABB33DSReadSpacingMutation final : public ScheduleDAGMutation {
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    if (DAG->SUnits.empty() ||
+        !isMHARegion(*DAG->SUnits.front().getInstr()->getParent(), 33))
+      return;
+
+    SUnit *Prev = nullptr;
+    for (SUnit &SU : DAG->SUnits) {
+      if (SU.getInstr()->getOpcode() != AMDGPU::DS_READ_B128_gfx9)
+        continue;
+      if (Prev) {
+        SDep Dep(Prev, SDep::Barrier);
+        Dep.setLatency(PlumbMHABB33DSReadSpacing);
+        [[maybe_unused]] bool Added = DAG->addEdge(&SU, Dep);
+        LLVM_DEBUG(dbgs() << "PLUMBDSREADSPACE SU(" << Prev->NodeNum
+                          << ")->SU(" << SU.NodeNum << ") "
+                          << Dep.getLatency() << ' ' << Added << '\n');
+      }
+      Prev = &SU;
+    }
+  }
+};
 
 class PlumbVMEMPacingMutation final : public ScheduleDAGMutation {
   static unsigned getLoadFootprint(const MachineInstr &MI,
@@ -1200,6 +1293,33 @@ public:
   }
 };
 
+class PlumbLDSReadWaitLatencyMutation final : public ScheduleDAGMutation {
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    auto IV = AMDGPU::getIsaVersion(DAG->MF.getSubtarget<GCNSubtarget>().getCPU());
+    auto LgkmZero = AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr &MI = *SU.getInstr();
+      if (MI.getOpcode() != AMDGPU::S_WAITCNT || !MI.getOperand(0).isImm() ||
+          MI.getOperand(0).getImm() != LgkmZero)
+        continue;
+
+      SmallVector<SDep, 16> Edges;
+      for (SDep Pred : SU.Preds) {
+        SUnit *Read = Pred.getSUnit();
+        if (!Pred.isBarrier() || Read->isBoundaryNode() ||
+            !isDSRead(*Read->getInstr()) ||
+            Pred.getLatency() >= PlumbLDSReadWaitLatency)
+          continue;
+        Pred.setLatency(PlumbLDSReadWaitLatency);
+        Edges.push_back(Pred);
+      }
+      for (const SDep &Dep : Edges)
+        SU.addPred(Dep);
+    }
+  }
+};
+
 class PlumbMFMAOrderMutation : public ScheduleDAGMutation {
 public:
   void apply(ScheduleDAGInstrs *DAG) override {
@@ -1243,6 +1363,9 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   unsigned MFMAReadReady = 0;
   unsigned LDSFree = 0;
   unsigned PreferredReads = 0;
+  const SUnit *LastIssued = nullptr;
+  SUnit *DeferredRead = nullptr;
+  unsigned DeferredCycle = 0;
   unsigned WindowEnd = 0;
   unsigned NumIssuedMFMAs = 0;
   SmallVector<const SUnit *> MFMAs;
@@ -1336,7 +1459,20 @@ public:
       findFirstMFMAUsers(DAG);
   }
 
-  bool prefersRead() const { return PreferredReads != 0; }
+  bool prefersRead() const {
+    return !PlumbLDSNoIssuePreference && PreferredReads;
+  }
+
+  const SUnit *getLastIssued() const { return LastIssued; }
+
+  void deferRead(SUnit *SU, unsigned NextCycle) {
+    DeferredRead = SU;
+    DeferredCycle = NextCycle;
+  }
+
+  std::pair<SUnit *, unsigned> takeDeferredRead() {
+    return {std::exchange(DeferredRead, nullptr), DeferredCycle};
+  }
 
   HazardType getHazardType(SUnit *SU, int Stalls) override {
     assert(Stalls >= 0 && "Plumb schedules top down");
@@ -1354,6 +1490,8 @@ public:
 
   void EmitInstruction(SUnit *SU) override {
     const MachineInstr &MI = *SU->getInstr();
+    if (PlumbLDSSALUFiller)
+      LastIssued = SU;
     if (isDSRead(MI)) {
       unsigned Start = std::max(Cycle, LDSFree);
       LDSFree = Start + getReadServiceCycles(TII.getName(MI.getOpcode()));
@@ -1396,7 +1534,9 @@ public:
   void Reset() override {
     Reads.clear();
     Cycle = VALUReadReady = MFMAReadReady = LDSFree = PreferredReads = 0;
-    WindowEnd = NumIssuedMFMAs = 0;
+    LastIssued = nullptr;
+    DeferredRead = nullptr;
+    DeferredCycle = WindowEnd = NumIssuedMFMAs = 0;
   }
 };
 
@@ -1408,8 +1548,8 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
   RetryStalledTopPick = true;
 }
 
-static bool hasPlumbRegionPressureExcess(ScheduleDAGMI &DAG,
-                                         unsigned ArchBank, unsigned AccBank) {
+static bool shouldPreferPlumbVGPRRelief(ScheduleDAGMI &DAG,
+                                       unsigned ArchBank, unsigned AccBank) {
   const auto &ST = DAG.MF.getSubtarget<GCNSubtarget>();
   const auto &MFI = *DAG.MF.getInfo<SIMachineFunctionInfo>();
   const unsigned Waves = MFI.getWavesPerEU().first;
@@ -1438,13 +1578,23 @@ static bool hasPlumbRegionPressureExcess(ScheduleDAGMI &DAG,
 
   bool Excess =
       ArchPeak > ArchBudget || AccPeak > AccBudget || TotalPeak > TotalBudget;
+  const auto &MBB = *Begin->getParent();
+  const bool Disable = PlumbMHABB33DisableRelief && isMHARegion(MBB, 33);
+  const bool Force = PlumbForceMHARelief &&
+                     (isMHARegion(MBB, 33) || isMHARegion(MBB, 36));
+  const bool Enable = !Disable && (Excess || Force);
   DEBUG_WITH_TYPE("plumb-pressure-relief", {
-    dbgs() << DAG.MF.getName() << ":%bb." << Begin->getParent()->getNumber()
+    dbgs() << DAG.MF.getName() << ":%bb." << MBB.getNumber()
            << ": waves/EU=" << Waves << " VGPR=" << ArchPeak << '/' << ArchBudget
            << " AGPR=" << AccPeak << '/' << AccBudget << " combined="
-           << TotalPeak << '/' << TotalBudget << " relief=" << Excess << '\n';
+           << TotalPeak << '/' << TotalBudget << " relief=" << Enable;
+    if (Disable)
+      dbgs() << " disabled=1";
+    else if (Force)
+      dbgs() << " forced=1";
+    dbgs() << '\n';
   });
-  return Excess;
+  return Enable;
 }
 
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
@@ -1454,8 +1604,16 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   // input order here. Freeze the decision before making any picks.
   PreferVGPRRelief = PlumbPreSchedPressureRelief && ST.hasGFX950Insts() &&
                      DAG->getLIS() && DAG->begin() != DAG->end() &&
-                     hasPlumbRegionPressureExcess(*DAG, ArchVGPRBankLimit,
-                                                  AGPRBankLimit);
+                     shouldPreferPlumbVGPRRelief(*DAG, ArchVGPRBankLimit,
+                                                AGPRBankLimit);
+  VGPRReliefFloor =
+      PreferVGPRRelief ? getPlumbReliefFloor(*DAG->begin()->getParent()) : 0;
+  // The floor needs the bank-aware tracker even when the generic tracker
+  // provides the normal candidate pressure deltas.
+  if (VGPRReliefFloor && !useGCNTrackers()) {
+    auto First = skipDebugInstructionsForward(DAG->begin(), DAG->end());
+    DownwardTracker.reset(DAG->MRI, getLiveRegsBefore(*First, *DAG->getLIS()));
+  }
   CoExecHazard = nullptr;
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
     auto Recognizer = std::make_unique<GCNHazardRecognizer>(
@@ -1497,6 +1655,13 @@ void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
   RegionPolicy.OnlyBottomUp = false;
 }
 
+void GCNPlumbSchedStrategy::addPreIGLPMutations(ScheduleDAGMI &DAG) const {
+  // The IGLP group solver must see the required DS read order.
+  if (PlumbMHABB33DSReadSpacing &&
+      DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
+    DAG.addMutation(std::make_unique<PlumbMHABB33DSReadSpacingMutation>());
+}
+
 void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   DAG.addMutation(std::make_unique<PlumbMFMAOrderMutation>());
   if (!DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
@@ -1504,6 +1669,8 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
 
   if (PlumbLDSReadLatency)
     DAG.addMutation(std::make_unique<PlumbLDSReadLatencyMutation>());
+  if (PlumbLDSReadWaitLatency)
+    DAG.addMutation(std::make_unique<PlumbLDSReadWaitLatencyMutation>());
 
   if (PlumbVMEMDagPacing) {
     DAG.addMutation(std::make_unique<PlumbVMEMPacingMutation>());
@@ -1513,6 +1680,21 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
           std::make_unique<PlumbLDSDMASpacingMutation>(*Context->MLI));
   } else {
     DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
+  }
+}
+
+void GCNPlumbSchedStrategy::advanceToPlumbBufferSlot(SUnit *SU) {
+  if (!CoExecHazard || !CoExecHazard->needsPlumbBufferSlot(*SU->getInstr()))
+    return;
+
+  // A buffered pick can pass the slot check before its DAG operands are
+  // ready. Check again at the cycle when it can actually issue.
+  if (SU->TopReadyCycle > Top.getCurrCycle())
+    Top.bumpCycle(SU->TopReadyCycle);
+  while (Top.checkHazard(SU)) {
+    LLVM_DEBUG(dbgs() << "PLUMB buffer recheck c" << Top.getCurrCycle() << ' '
+                      << *SU << '\n');
+    Top.bumpCycle(Top.getCurrCycle() + 1);
   }
 }
 
@@ -1541,6 +1723,9 @@ void GCNPlumbSchedStrategy::placeLDSWait(SUnit *SU) {
       WaitSlots.erase(Slot);
     } else {
       Top.bumpCycle(++Cycle);
+      // The inserted wait may consume the buffer load's only VMEM slot.
+      advanceToPlumbBufferSlot(SU);
+      Cycle = Top.getCurrCycle();
     }
     while (NumNeeded < Wait.NumIssued &&
            LGKMCycles[NumNeeded] + LDSWaitCycles <= Wait.Cycle)
@@ -1560,13 +1745,75 @@ void GCNPlumbSchedStrategy::placeLDSWait(SUnit *SU) {
   LastMI = MI;
 }
 
+SUnit *GCNPlumbSchedStrategy::pickNode(bool &IsTopNode) {
+  if (!PlumbLDSSALUFiller || !LDSReadHazard || !RegionPolicy.OnlyTopDown ||
+      SchedModel->getIssueWidth() != 1)
+    return GCNSchedStrategy::pickNode(IsTopNode);
+
+  auto CanIssue = [&](SUnit *SU) {
+    return !SU->isScheduled && SU->isTopReady() &&
+           SU->TopReadyCycle <= Top.getCurrCycle() && !Top.checkHazard(SU);
+  };
+  auto [Read, ExpectedCycle] = LDSReadHazard->takeDeferredRead();
+  if (Read && ExpectedCycle == Top.getCurrCycle() && CanIssue(Read)) {
+    DEBUG_WITH_TYPE("plumb-lds-filler", dbgs() << "PLUMBFILL resume c"
+                    << Top.getCurrCycle() << ' ' << *Read << '\n');
+    IsTopNode = true;
+    return takeReadyPick(Read);
+  }
+  DEBUG_WITH_TYPE("plumb-lds-filler", if (Read) {
+    dbgs() << "PLUMBFILL abandon c" << Top.getCurrCycle() << ' ' << *Read
+           << '\n';
+  });
+
+  return pickNodeImpl(IsTopNode, [&](SUnit *Pick) -> SUnit * {
+    const SUnit *Last = LDSReadHazard->getLastIssued();
+    if (!Last || !isDSRead(*Last->getInstr()) || !isDSRead(*Pick->getInstr()) ||
+        !CanIssue(Pick))
+      return Pick;
+
+    CandPolicy NoPolicy;
+    SchedCandidate Filler(NoPolicy);
+    bool Pending;
+    pickNodeFromQueue(Top, NoPolicy, DAG->getTopRPTracker(), Filler, Pending,
+                      /*IsBottomUp=*/false, /*ReadyNowOnly=*/true,
+                      [&](SUnit *SU) {
+                        const MachineInstr &MI = *SU->getInstr();
+                        return MI.getOpcode() != AMDGPU::S_ADD_U64_PSEUDO &&
+                               isPlumbSALU(MI) && CanIssue(SU) &&
+                               SchedModel->getNumMicroOps(&MI) == 1;
+                      });
+    if (!Filler.isValid() || Filler.RPDelta.Excess.getUnitInc() > 0)
+      return Pick;
+
+    unsigned Cycle = Top.getCurrCycle();
+    LDSReadHazard->deferRead(Pick, Cycle + 1);
+    DEBUG_WITH_TYPE("plumb-lds-filler", dbgs() << "PLUMBFILL insert c"
+                    << Cycle << ' ' << *Last << ' ' << *Filler.SU << ' '
+                    << *Pick << '\n');
+    return Filler.SU;
+  });
+}
+
 void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
+  if (IsTopNode)
+    advanceToPlumbBufferSlot(SU);
   if (PlaceLDSWaits)
     placeLDSWait(SU);
+  if (VGPRReliefFloor && IsTopNode && !useGCNTrackers())
+    DownwardTracker.advance(*SU->getInstr());
   GCNSchedStrategy::schedNode(SU, IsTopNode);
-  if (CoExecHazard && CoExecHazard->emittedUnpackedVALU()) {
-    ++SU->TopReadyCycle;
-    Top.bumpCycle(Top.getCurrCycle() + 1);
+  if (CoExecHazard) {
+    if (CoExecHazard->emittedUnpackedVALU()) {
+      ++SU->TopReadyCycle;
+      Top.bumpCycle(Top.getCurrCycle() + 1);
+    }
+    if (unsigned Skip = CoExecHazard->closePlumbBufferShadow(*SU->getInstr())) {
+      unsigned Cycle = Top.getCurrCycle();
+      LLVM_DEBUG(dbgs() << "PLUMB buffer shadow bump " << Cycle << " -> "
+                        << Cycle + Skip << '\n');
+      Top.bumpCycle(Cycle + Skip);
+    }
   }
   NextFreeCycle = Top.getCurrCycle();
   if (CoExecHazard)
@@ -1630,7 +1877,10 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
                 Zone->getLatencyStallCycles(Cand.SU), TryCand, Cand, Stall))
       return TryCand.Reason != NoCand;
 
-    if (PreferVGPRRelief && Zone->isTop() && DAG->isTrackingPressure()) {
+    if (PreferVGPRRelief && Zone->isTop() && DAG->isTrackingPressure() &&
+        (!VGPRReliefFloor ||
+         DownwardTracker.getPressure().getNumRegs(GCNRegPressure::VGPR) >=
+             VGPRReliefFloor)) {
       const auto &Tracker = DAG->getTopRPTracker();
       const auto *SRI = static_cast<const SIRegisterInfo *>(TRI);
       auto Relief = [&](SUnit *SU) -> unsigned {
@@ -1889,8 +2139,10 @@ GCNScheduleDAGMILive::GCNScheduleDAGMILive(
 }
 
 void GCNScheduleDAGMILive::addIGLPMutations(AMDGPU::SchedulingPhase Phase) {
+  auto &Strategy = static_cast<GCNSchedStrategy &>(*SchedImpl);
+  Strategy.addPreIGLPMutations(*this);
   addMutation(createIGroupLPDAGMutation(Phase));
-  static_cast<GCNSchedStrategy &>(*SchedImpl).addPostIGLPMutations(*this);
+  Strategy.addPostIGLPMutations(*this);
 }
 
 std::unique_ptr<GCNSchedStage>
@@ -2833,11 +3085,23 @@ bool PreRARematStage::shouldRevertScheduling(unsigned WavesAfter) {
          mayCauseSpilling(WavesAfter);
 }
 
-bool ILPInitialScheduleStage::shouldRevertScheduling(unsigned WavesAfter) {
-  if (shouldRevertInitialSchedule(WavesAfter))
-    return true;
+bool GCNPlumbSchedStrategy::shouldKeepInitialSchedule(
+    MachineBasicBlock::iterator Begin, MachineBasicBlock::iterator End) const {
+  if (!KeepMHARegion36Schedule)
+    return false;
+  const auto &MBB = *Begin->getParent();
+  if (!MBB.getParent()->getSubtarget<GCNSubtarget>().hasGFX950Insts() ||
+      !isMHARegion(MBB, 36) || Begin != MBB.begin() ||
+      End != MBB.getFirstTerminator())
+    return false;
+  LLVM_DEBUG(dbgs() << "Keeping the proposed schedule for gluon_attn_fwd bb.36\n");
+  return true;
+}
 
-  return false;
+bool ILPInitialScheduleStage::shouldRevertScheduling(unsigned WavesAfter) {
+  const auto &[Begin, End] = DAG.Regions[RegionIdx];
+  return shouldRevertInitialSchedule(WavesAfter) &&
+         !S.shouldKeepInitialSchedule(Begin, End);
 }
 
 bool MemoryClauseInitialScheduleStage::shouldRevertScheduling(

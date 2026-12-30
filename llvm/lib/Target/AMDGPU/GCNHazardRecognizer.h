@@ -326,6 +326,11 @@ public:
   bool emittedUnpackedVALU() const { return EmittedUnpackedVALU; }
 
   unsigned getPlumbTRANSWait() const;
+  bool needsPlumbBufferSlot(const MachineInstr &MI) const;
+
+  /// After issuing MI, close its buffer-load shadow and return the number of
+  /// additional scheduler cycles to skip before the next pick.
+  unsigned closePlumbBufferShadow(const MachineInstr &MI);
 
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,

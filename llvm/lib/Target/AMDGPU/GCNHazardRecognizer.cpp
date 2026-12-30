@@ -334,6 +334,24 @@ GCNHazardRecognizer::checkMultiCycleVALUHazard(const MachineInstr &MI) const {
   return CyclesUntilVALU;
 }
 
+static cl::opt<bool> PlumbBufferFirstVMEMSlot(
+    "amdgpu-plumb-buffer-first-vmem-slot", cl::Hidden, cl::init(false),
+    cl::desc("After a gfx950 Plumb buffer load co-issues at the first VMEM "
+             "slot, skip to the first MFMA slot and close the shadow"));
+
+static bool usesPlumbBufferShadowRule(const MachineInstr &MI,
+                                      GCNHazardRecognizer::OperatingMode Mode,
+                                      const GCNSubtarget &ST) {
+  return PlumbBufferFirstVMEMSlot &&
+         Mode == GCNHazardRecognizer::OperatingMode::Plumb &&
+         ST.hasGFX950Insts() && SIInstrInfo::isMUBUF(MI) && MI.mayLoad() &&
+         !SIInstrInfo::isAtomic(MI);
+}
+
+bool GCNHazardRecognizer::needsPlumbBufferSlot(const MachineInstr &MI) const {
+  return usesPlumbBufferShadowRule(MI, Mode, ST);
+}
+
 unsigned
 GCNHazardRecognizer::checkWMMACoexecSlot(const MachineInstr &MI) const {
   // No hazard if not in a WMMA window.
@@ -341,6 +359,18 @@ GCNHazardRecognizer::checkWMMACoexecSlot(const MachineInstr &MI) const {
     return 0;
 
   unsigned Stage = *CurrentCoExecStage;
+  if (usesPlumbBufferShadowRule(MI, Mode, ST)) {
+    // This includes buffer-to-LDS, normally classified as DMA rather than VMEM.
+    unsigned First =
+        ActiveCoExecInfo.findNextAllowedStage(AMDGPU::CoExecMask::VMEM, 0)
+            .value_or(ActiveCoExecInfo.TotalWindow);
+    if (Stage <= First)
+      return First - Stage;
+    DEBUG_WITH_TYPE(DEBUG_TYPE_VERBOSE,
+                    dbgs() << "    Buffer load missed first VMEM slot " << First
+                           << " at stage " << Stage << '\n');
+    return ActiveCoExecInfo.TotalWindow - Stage;
+  }
   if (schedulesAsUnpackedVALU(MI))
     return 0;
   AMDGPU::CoExecMaskT InstMask = getCoExecMaskForMI(MI, TII);
@@ -442,9 +472,24 @@ void GCNHazardRecognizer::schedulerEmitInstruction(MachineInstr *MI) {
              << AMDGPU::getCoExecMaskName(getCoExecMaskForMI(*MI, TII))
              << "]: " << *MI;
   });
+  assert((!usesPlumbBufferShadowRule(*MI, Mode, ST) ||
+          !checkWMMACoexecSlot(*MI)) && "buffer load outside first VMEM slot");
   updateWMMAWindowState(*MI);
   updateTRANSState(*MI);
   updateMultiCycleVALUState(*MI);
+}
+
+unsigned GCNHazardRecognizer::closePlumbBufferShadow(const MachineInstr &MI) {
+  if (!CurrentCoExecStage || !usesPlumbBufferShadowRule(MI, Mode, ST))
+    return 0;
+
+  // The normal issue cycle has already advanced. Skip only the remaining
+  // cycles up to the first MFMA-capable slot, not the nominal window end.
+  unsigned Delay = ActiveCoExecInfo.getStallCycles(AMDGPU::CoExecMask::WMMA,
+                                                  *CurrentCoExecStage);
+  LLVM_DEBUG(dumpCoExecWindow());
+  CurrentCoExecStage.reset();
+  return Delay;
 }
 
 void GCNHazardRecognizer::EmitInstruction(SUnit *SU) {
