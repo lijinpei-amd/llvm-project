@@ -12,6 +12,10 @@
 #include "llvm/CodeGen/MachinePassManager.h"
 
 namespace llvm {
+namespace AMDGPU {
+bool isDSReadAGPREnabled(const MachineFunction &MF);
+} // namespace AMDGPU
+
 class AMDGPUPrepareAGPRAllocPass
     : public OptionalPassInfoMixin<AMDGPUPrepareAGPRAllocPass> {
 public:
