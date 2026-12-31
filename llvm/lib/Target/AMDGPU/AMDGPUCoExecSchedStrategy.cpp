@@ -13,6 +13,7 @@
 
 #include "AMDGPUCoExecSchedStrategy.h"
 #include "AMDGPUBarrierLatency.h"
+#include "AMDGPUCacheCapacityHazardRecognizer.h"
 #include "AMDGPUIGroupLP.h"
 #include "GCNHazardRecognizer.h"
 #include "llvm/Support/Debug.h"
@@ -643,10 +644,10 @@ unsigned CandidateHeuristics::getStructuralStallCycles(SchedBoundary &Zone,
   }
 
   // Query HazardRecognizer for sequence-dependent hazard penalties.
-  if (Zone.HazardRec && Zone.HazardRec->isEnabled()) {
-    auto *HR = static_cast<GCNHazardRecognizer *>(Zone.HazardRec.get());
-    Stall = std::max(Stall, HR->getHazardWaitStates(MI));
-  }
+  if (GCNHR && GCNHR->isEnabled())
+    Stall = std::max(Stall, GCNHR->getHazardWaitStates(MI));
+  if (L1HR)
+    Stall = std::max(Stall, L1HR->getHazardWaitStates(MI));
 
   return Stall;
 }
@@ -950,8 +951,13 @@ void AMDGPUCoExecSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   // happen after GCNSchedStrategy::initialize() because
   // GenericScheduler::initialize() calls SchedBoundary::reset(), which deletes
   // and recreates the hazard recognizer each region.
-  Top.HazardRec = std::make_unique<GCNHazardRecognizer>(
+  auto GCN = std::make_unique<GCNHazardRecognizer>(
       DAG->MF, GCNHazardRecognizer::OperatingMode::PreRA);
+  auto *GCNPtr = GCN.get();
+  Top.HazardRec = std::move(GCN);
+  auto *L1 = AMDGPU::addCacheCapacityHazardRecognizer(
+      Top.HazardRec, DAG->MF.getSubtarget<GCNSubtarget>());
+  Heurs.setHazardRecognizers(GCNPtr, L1);
 }
 
 void AMDGPUCoExecSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
@@ -993,18 +999,13 @@ SUnit *AMDGPUCoExecSchedStrategy::pickNode(bool &IsTopNode) {
 
   LLVM_DEBUG(if (PickedCand) dumpPickSummary(SU, IsTopNode, *PickedCand));
 
-  if (PickedPending) {
-    unsigned ReadyCycle = SU->TopReadyCycle;
-    unsigned CurrentCycle = Top.getCurrCycle();
-    if (ReadyCycle > CurrentCycle)
-      Top.bumpCycle(ReadyCycle);
-
-    // checkHazard() does not expose the exact cycle where the hazard clears.
-    while (Top.checkHazard(SU))
-      Top.bumpCycle(Top.getCurrCycle() + 1);
-
+  unsigned InitialCycle = Top.getCurrCycle();
+  if (PickedPending && SU->TopReadyCycle > InitialCycle)
+    Top.bumpCycle(SU->TopReadyCycle);
+  while (Top.checkHazard(SU))
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+  if (PickedPending || Top.getCurrCycle() != InitialCycle)
     Top.releasePending();
-  }
 
   if (SU->isTopReady())
     Top.removeReady(SU);

@@ -24,6 +24,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "GCNSchedStrategy.h"
+#include "AMDGPUCacheCapacityHazardRecognizer.h"
 #include "AMDGPUIGroupLP.h"
 #include "GCNHazardRecognizer.h"
 #include "GCNRegPressure.h"
@@ -911,6 +912,12 @@ public:
 GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
     : GCNSchedStrategy(C) {
   SchedStages.push_back(GCNSchedStageID::ILPInitialSchedule);
+}
+
+void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
+  GCNSchedStrategy::initialize(DAG);
+  AMDGPU::addCacheCapacityHazardRecognizer(
+      Top.HazardRec, DAG->MF.getSubtarget<GCNSubtarget>());
 }
 
 void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
@@ -2375,6 +2382,13 @@ static bool hasIGLPInstrs(ScheduleDAGInstrs *DAG) {
   return any_of(*DAG, [SII](MachineBasicBlock::iterator MI) {
     return SII->isIGLPMutationOnly(MI->getOpcode());
   });
+}
+
+void GCNPostSchedStrategy::initialize(ScheduleDAGMI *DAG) {
+  PostGenericScheduler::initialize(DAG);
+  if (RegionPolicy.OnlyTopDown)
+    AMDGPU::addCacheCapacityHazardRecognizer(
+        Top.HazardRec, DAG->MF.getSubtarget<GCNSubtarget>());
 }
 
 GCNPostScheduleDAGMILive::GCNPostScheduleDAGMILive(
