@@ -44,7 +44,6 @@
 #include "llvm/CodeGen/RegisterPressure.h"
 #include "llvm/MC/MCSchedule.h"
 #include "llvm/MC/TargetRegistry.h"
-#include "llvm/Support/AMDGPUAsyncStages.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
 #include <vector>
@@ -997,10 +996,14 @@ static cl::opt<unsigned> PlumbVMEMCGReturn(
     cl::desc("Override the modeled VMEM return latency for gfx950 SC0 loads "
              "in scheduler cycles"));
 
-static cl::opt<unsigned> PlumbVMEMExit(
-    "amdgpu-plumb-vmem-dag-exit", cl::Hidden, cl::init(0),
-    cl::desc("Artificial last VMEM load to region-exit latency in scheduler "
-             "cycles"));
+static cl::opt<bool> PlumbRegionPlan(
+    "amdgpu-plumb-region-plan", cl::Hidden, cl::init(false),
+    cl::desc(
+        "Plan gfx950 Plumb FIFO and LDS priorities across scheduling regions"));
+
+static bool usePlumbRegionPlan() {
+  return PlumbRegionPlan && usePlumbTCPFIFO();
+}
 
 static cl::opt<bool> PlumbLDSReadIssue(
     "amdgpu-plumb-lds-read-issue", cl::Hidden, cl::init(false),
@@ -1037,16 +1040,6 @@ static cl::opt<unsigned> PlumbLDSReadLatency(
     cl::desc("Minimum clocks between a gfx950 LDS read and its users in "
              "Plumb"));
 
-static cl::opt<unsigned> PlumbLDSReadWaitLatency(
-    "amdgpu-plumb-lds-read-wait-latency", cl::Hidden, cl::init(0),
-    cl::desc("Minimum scheduler cycles for direct barrier edges from gfx950 "
-             "Plumb DS reads to a standalone lgkmcnt(0) wait"));
-
-static cl::opt<unsigned> PlumbMHABB33DSReadSpacing(
-    "amdgpu-plumb-mha-bb33-ds-read-spacing", cl::Hidden, cl::init(0),
-    cl::desc("Minimum scheduler cycles between adjacent B128 DS reads in "
-             "gfx950 Plumb gluon_attn_fwd bb.33"));
-
 static cl::opt<bool> PlumbLDSWaitSlots(
     "amdgpu-plumb-lds-wait-slots", cl::Hidden, cl::init(false),
     cl::desc("Place gfx950 LDS read waits in empty Plumb issue cycles"));
@@ -1065,36 +1058,39 @@ static cl::opt<unsigned> PlumbReliefMinLiveFixedVGPR(
     "amdgpu-plumb-relief-min-live-fixed-vgpr", cl::Hidden, cl::init(0),
     cl::desc("Minimum live fixed VGPR pressure for first-pass Plumb relief"));
 
-static constexpr unsigned ClocksPerSchedCycle = 4;
+using PlumbModel::ClocksPerSchedCycle;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
 
-static bool isDSRead(const MachineInstr &MI) {
-  return SIInstrInfo::isDS(MI) && MI.mayLoad() && !MI.mayStore();
-}
+using PlumbModel::isDSRead;
 
 static bool isPlumbSALU(const MachineInstr &MI) {
   return MI.getOpcode() != AMDGPU::ATOMIC_FENCE &&
          MI.getOpcode() != AMDGPU::ASYNCMARK && SIInstrInfo::isHWSALU(MI);
 }
 
-class PlumbMHABB33DSReadSpacingMutation final : public ScheduleDAGMutation {
-public:
-  void apply(ScheduleDAGInstrs *DAG) override {
-    if (DAG->SUnits.empty() || DAG->MF.getName() != "gluon_attn_fwd" ||
-        DAG->SUnits.front().getInstr()->getParent()->getNumber() != 33)
-      return;
+class PlumbPlannedReadMutation final : public ScheduleDAGMutation {
+  const GCNPlumbRegionPlanner &Planner;
 
+public:
+  explicit PlumbPlannedReadMutation(const GCNPlumbRegionPlanner &Planner)
+      : Planner(Planner) {}
+
+  void apply(ScheduleDAGInstrs *DAG) override {
     SUnit *Prev = nullptr;
     for (SUnit &SU : DAG->SUnits) {
-      if (SU.getInstr()->getOpcode() != AMDGPU::DS_READ_B128_gfx9)
+      const MachineInstr &MI = *SU.getInstr();
+      if (unsigned Latency = Planner.getReadExitLatency(MI)) {
+        SDep Dep(&SU, SDep::Artificial);
+        Dep.setLatency(Latency);
+        DAG->ExitSU.addPred(Dep);
+      }
+      unsigned Spacing = Planner.getReadSpacing(MI);
+      if (!Spacing)
         continue;
       if (Prev) {
         SDep Dep(Prev, SDep::Barrier);
-        Dep.setLatency(PlumbMHABB33DSReadSpacing);
-        [[maybe_unused]] bool Added = DAG->addEdge(&SU, Dep);
-        LLVM_DEBUG(dbgs() << "PLUMBDSREADSPACE SU(" << Prev->NodeNum
-                          << ")->SU(" << SU.NodeNum << ") "
-                          << Dep.getLatency() << ' ' << Added << '\n');
+        Dep.setLatency(Spacing);
+        DAG->addEdge(&SU, Dep);
       }
       Prev = &SU;
     }
@@ -1216,6 +1212,8 @@ public:
 };
 
 class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
+  const GCNPlumbRegionPlanner &Planner;
+
   static bool isWholeSelfLoop(ScheduleDAGInstrs &DAG) {
     const MachineBasicBlock &MBB = *DAG.begin()->getParent();
     return MBB.isSuccessor(&MBB) && DAG.begin() == MBB.getFirstNonPHI() &&
@@ -1232,23 +1230,12 @@ class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
     if (!Loop->isSuccessor(Loop))
       return;
 
-    constexpr auto Stage = AMDGPU::AsyncStages::BUFFER_GLOBAL_LOAD;
-    auto HasStage = [=](const MachineInstr &MI, unsigned Op) {
-      if (MI.getOpcode() != Op)
-        return false;
-      unsigned Idx = Op == AMDGPU::WAIT_ASYNCMARK ? 1 : 0;
-      return (AMDGPU::asyncStagesFromMaskOperand(MI.getOperand(Idx).getImm()) &
-              Stage) != AMDGPU::AsyncStages::NONE;
-    };
-    auto IsCopy = [&](const MachineInstr &MI) {
-      return SIInstrInfo::mayWriteLDSThroughDMA(MI) &&
-             TII.getAsyncStage(MI) == Stage;
-    };
     bool HeaderWait = false;
     for (const auto &MI : *Loop) {
-      if (IsCopy(MI) || HasStage(MI, AMDGPU::ASYNCMARK))
+      if (PlumbModel::isAsyncCopy(MI, TII) ||
+          PlumbModel::isCopyStage(MI, AMDGPU::ASYNCMARK))
         return;
-      if (HasStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
+      if (PlumbModel::isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
         HeaderWait = MI.getOperand(0).getImm() == 0;
         break;
       }
@@ -1261,16 +1248,16 @@ class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
     SUnit *Last = nullptr;
     for (auto &SU : D.SUnits) {
       auto &MI = *SU.getInstr();
-      if (HasStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
+      if (PlumbModel::isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
         if (MI.getOperand(0).getImm())
           return;
         Drained = true;
         Marked = false;
         Last = nullptr;
         Return = 0;
-      } else if (HasStage(MI, AMDGPU::ASYNCMARK)) {
+      } else if (PlumbModel::isCopyStage(MI, AMDGPU::ASYNCMARK)) {
         Marked = true;
-      } else if (IsCopy(MI)) {
+      } else if (PlumbModel::isAsyncCopy(MI, TII)) {
         if (Marked || !llvm::is_contained(Loads, &SU))
           return;
         Last = &SU;
@@ -1398,11 +1385,46 @@ class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
     }
   }
 
+  void addCopyExitEdges(ScheduleDAGInstrs &DAG, ArrayRef<SUnit *> Loads,
+                        ArrayRef<unsigned> Bytes,
+                        const SIInstrInfo &TII) const {
+    // Trailing ordinary loads already contribute to the ordered chain's height.
+    if (!Planner.getCopyDeadline(*Loads.back()->getInstr()))
+      return;
+    const unsigned Fill = divideCeil(PlumbVMEMCapacity, PlumbVMEMDrain);
+    uint64_t PendingBytes = 0;
+    for (auto [SU, Size] : zip(Loads, Bytes)) {
+      const MachineInstr &MI = *SU->getInstr();
+      auto Deadline = Planner.getCopyDeadline(MI);
+      if (!Deadline)
+        continue;
+      PendingBytes += Size;
+      unsigned Return = getPlumbVMEMReturn(MI, TII);
+      unsigned Slack = *Deadline;
+      // Credit whole entry intervals against the full-window return gap.
+      if (PendingBytes > PlumbVMEMCapacity && Return > Fill) {
+        Return = std::min(65535u, Return + (Return - Fill));
+        Slack = alignDown(Slack, divideCeil(Size, PlumbVMEMDrain));
+      }
+      if (Slack >= Return)
+        continue;
+      SDep Dep(SU, SDep::Artificial);
+      Dep.setLatency(Return - Slack);
+      DAG.ExitSU.addPred(Dep);
+      DEBUG_WITH_TYPE("plumb-region-planner",
+                      dbgs() << "PLUMBVMEM exit " << *SU
+                             << " latency=" << Dep.getLatency() << '\n');
+    }
+  }
+
 public:
+  explicit PlumbVMEMFIFOMutation(const GCNPlumbRegionPlanner &Planner)
+      : Planner(Planner) {}
+
   void apply(ScheduleDAGInstrs *DAG) override {
     if (!PlumbVMEMCapacity || !PlumbVMEMDrain || !PlumbVMEMQueue ||
         PlumbVMEMReturn > 65535 || PlumbVMEMCGReturn > 65535 ||
-        PlumbVMEMExit > 65535 || PlumbLoadMFMALatency > 65535)
+        PlumbLoadMFMALatency > 65535)
       report_fatal_error("Invalid Plumb VMEM FIFO parameters");
     const auto &TII = *DAG->MF.getSubtarget<GCNSubtarget>().getInstrInfo();
     SmallVector<SUnit *, 32> Loads;
@@ -1433,17 +1455,15 @@ public:
       assert(Added && "Verified order must admit a forward pacing edge");
       (void)Added;
     }
-    if (PlumbVMEMExit) {
-      SDep Dep(Loads.back(), SDep::Artificial);
-      Dep.setLatency(PlumbVMEMExit);
-      DAG->ExitSU.addPred(Dep);
-    }
+    bool Boost = PlumbVMEMTcpFIFOHeights &&
+                 (PlumbVMEMLoopHeights || !isWholeSelfLoop(*DAG));
+    if (Boost && PlumbRegionPlan)
+      addCopyExitEdges(*DAG, Loads, Bytes, TII);
     if (PlumbLoadMFMALatency)
       raiseLoadMFMALatency(*DAG);
     if (PlumbReserveDMAEntry)
       reserveEntryWork(*DAG, TII, Loads);
-    if (PlumbVMEMTcpFIFOHeights &&
-        (PlumbVMEMLoopHeights || !isWholeSelfLoop(*DAG)))
+    if (Boost)
       raiseFIFOHeights(Loads, Bytes, TII);
   }
 };
@@ -1489,7 +1509,9 @@ public:
 class PlumbLDSReadWaitLatencyMutation final : public ScheduleDAGMutation {
 public:
   void apply(ScheduleDAGInstrs *DAG) override {
-    auto IV = AMDGPU::getIsaVersion(DAG->MF.getSubtarget<GCNSubtarget>().getCPU());
+    const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+    const SIInstrInfo &TII = *ST.getInstrInfo();
+    auto IV = AMDGPU::getIsaVersion(ST.getCPU());
     auto LgkmZero = AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
     for (SUnit &SU : DAG->SUnits) {
       const MachineInstr &MI = *SU.getInstr();
@@ -1501,10 +1523,13 @@ public:
       for (SDep Pred : SU.Preds) {
         SUnit *Read = Pred.getSUnit();
         if (!Pred.isBarrier() || Read->isBoundaryNode() ||
-            !isDSRead(*Read->getInstr()) ||
-            Pred.getLatency() >= PlumbLDSReadWaitLatency)
+            !isDSRead(*Read->getInstr()))
           continue;
-        Pred.setLatency(PlumbLDSReadWaitLatency);
+        const unsigned Latency =
+            PlumbModel::getLoadedLDSReadLatency(*Read->getInstr(), TII);
+        if (Pred.getLatency() >= Latency)
+          continue;
+        Pred.setLatency(Latency);
         Edges.push_back(Pred);
       }
       for (const SDep &Dep : Edges)
@@ -1537,11 +1562,8 @@ public:
 namespace llvm {
 
 class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
-  static constexpr unsigned ClockCyclesPerSchedCycle = 4;
   static constexpr unsigned VALUToLDSGap = 8;
-  static constexpr unsigned LDSReturnLatency = 35;
   static constexpr unsigned MaxReadsInFlight = 6;
-  static constexpr unsigned LDSFIFOSize = 4; // One wave per SIMD.
 
   struct ReadTiming {
     unsigned ServiceStart;
@@ -1564,32 +1586,6 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   SmallVector<const SUnit *> MFMAs;
   DenseMap<const SUnit *, unsigned> FirstMFMAUser;
 
-  static unsigned getReadServiceCycles(StringRef Opcode) {
-    if (Opcode.contains("B128") || Opcode.contains("READ2_B64") ||
-        Opcode.contains("READ2ST64_B64"))
-      return 16;
-    if (Opcode.contains("B96"))
-      return 12;
-    if (Opcode.contains("B64") || Opcode.contains("READ2_B32") ||
-        Opcode.contains("READ2ST64_B32"))
-      return 8;
-    if (Opcode.contains("B16") || Opcode.contains("I16") ||
-        Opcode.contains("U16"))
-      return 2;
-    if (Opcode.contains("B8") || Opcode.contains("I8") || Opcode.contains("U8"))
-      return 1;
-    return 4;
-  }
-
-  static unsigned getVALUIssueCycles(StringRef Opcode) {
-    if (Opcode.starts_with("V_EXP_") || Opcode.starts_with("V_LOG_") ||
-        Opcode.starts_with("V_RCP_") || Opcode.starts_with("V_RSQ_") ||
-        Opcode.starts_with("V_SQRT_") || Opcode.contains("PERMLANE") ||
-        Opcode.starts_with("V_MUL_LO_U32") || Opcode.starts_with("V_MAD_U64"))
-      return 8;
-    return ClockCyclesPerSchedCycle;
-  }
-
   bool canIssueRead(unsigned AtCycle) const {
     if (AtCycle < std::max(VALUReadReady, MFMAReadReady))
       return false;
@@ -1598,7 +1594,7 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
                MaxReadsInFlight &&
            llvm::count_if(
                Reads, [=](ReadTiming R) { return R.ServiceStart > AtCycle; }) <
-               LDSFIFOSize;
+               PlumbModel::LDSFIFOSize;
   }
 
   void findFirstMFMAUsers(const ScheduleDAGMI &DAG) {
@@ -1637,9 +1633,8 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
         It->second < NumIssuedMFMAs + PlumbLDSReadSlack)
       return false;
     const SUnit *Next = MFMAs[NumIssuedMFMAs];
-    return Next->NumPredsLeft ||
-           Next->TopReadyCycle * ClockCyclesPerSchedCycle <=
-               AtCycle + ClockCyclesPerSchedCycle;
+    return Next->NumPredsLeft || Next->TopReadyCycle * ClocksPerSchedCycle <=
+                                     AtCycle + ClocksPerSchedCycle;
   }
 
 public:
@@ -1647,7 +1642,8 @@ public:
                               const GCNHazardRecognizer &CoExecHazard,
                               const ScheduleDAGMI &DAG)
       : TII(TII), CoExecHazard(CoExecHazard) {
-    MaxLookAhead = divideCeil(LDSReturnLatency + 16, ClockCyclesPerSchedCycle);
+    MaxLookAhead =
+        divideCeil(PlumbModel::LDSReturnLatency + 16, ClocksPerSchedCycle);
     if (PlumbLDSReadSlack)
       findFirstMFMAUsers(DAG);
   }
@@ -1669,7 +1665,7 @@ public:
 
   HazardType getHazardType(SUnit *SU, int Stalls) override {
     assert(Stalls >= 0 && "Plumb schedules top down");
-    unsigned AtCycle = Cycle + Stalls * ClockCyclesPerSchedCycle;
+    unsigned AtCycle = Cycle + Stalls * ClocksPerSchedCycle;
     const MachineInstr &MI = *SU->getInstr();
     if (PlumbLDSDMAIssue && MI.mayLoad() &&
         SIInstrInfo::mayWriteLDSThroughDMA(MI))
@@ -1687,8 +1683,8 @@ public:
       LastIssued = SU;
     if (isDSRead(MI)) {
       unsigned Start = std::max(Cycle, LDSFree);
-      LDSFree = Start + getReadServiceCycles(TII.getName(MI.getOpcode()));
-      Reads.push_back({Start, LDSFree + LDSReturnLatency});
+      LDSFree = Start + PlumbModel::getLDSReadServiceClocks(MI, TII);
+      Reads.push_back({Start, LDSFree + PlumbModel::LDSReturnLatency});
       if (PreferredReads)
         --PreferredReads;
       return;
@@ -1701,10 +1697,10 @@ public:
         (MI.isCopy() && AMDGPU::classifyFlavor(MI, TII) ==
                             AMDGPU::InstructionFlavor::SingleCycleVALU);
     if (!IsMFMA && IsVALU) {
-      VALUReadReady = Cycle + getVALUIssueCycles(TII.getName(MI.getOpcode())) +
-                      VALUToLDSGap;
+      VALUReadReady =
+          Cycle + PlumbModel::getVALUIssueClocks(MI, TII) + VALUToLDSGap;
       if (CoExecHazard.emittedUnpackedVALU())
-        VALUReadReady += ClockCyclesPerSchedCycle;
+        VALUReadReady += ClocksPerSchedCycle;
       PreferredReads = 2;
       return;
     }
@@ -1714,13 +1710,13 @@ public:
       PreferredReads = 0;
     if (IsMFMA) {
       MFMAReadReady = Cycle + 8;
-      WindowEnd = Cycle + SU->Latency * ClockCyclesPerSchedCycle;
+      WindowEnd = Cycle + SU->Latency * ClocksPerSchedCycle;
       ++NumIssuedMFMAs;
     }
   }
 
   void AdvanceCycle() override {
-    Cycle += ClockCyclesPerSchedCycle;
+    Cycle += ClocksPerSchedCycle;
     llvm::erase_if(Reads, [&](ReadTiming R) { return R.DataReady <= Cycle; });
   }
 
@@ -1861,9 +1857,9 @@ void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
 
 void GCNPlumbSchedStrategy::addPreIGLPMutations(ScheduleDAGMI &DAG) const {
   // The IGLP group solver must see the required DS read order.
-  if (PlumbMHABB33DSReadSpacing &&
+  if (usePlumbRegionPlan() &&
       DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
-    DAG.addMutation(std::make_unique<PlumbMHABB33DSReadSpacingMutation>());
+    DAG.addMutation(std::make_unique<PlumbPlannedReadMutation>(Planner));
 }
 
 void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
@@ -1873,11 +1869,11 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
 
   if (PlumbLDSReadLatency)
     DAG.addMutation(std::make_unique<PlumbLDSReadLatencyMutation>());
-  if (PlumbLDSReadWaitLatency)
+  if (usePlumbRegionPlan())
     DAG.addMutation(std::make_unique<PlumbLDSReadWaitLatencyMutation>());
 
   if (usePlumbTCPFIFO())
-    DAG.addMutation(std::make_unique<PlumbVMEMFIFOMutation>());
+    DAG.addMutation(std::make_unique<PlumbVMEMFIFOMutation>(Planner));
   else
     DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
 }
@@ -2054,6 +2050,14 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   NextFreeCycle = Top.getCurrCycle();
   if (CoExecHazard)
     NextFreeCycle += CoExecHazard->getPlumbTRANSWait();
+}
+
+void GCNPlumbSchedStrategy::planRegions(
+    const MachineFunction &MF, const MachineLoopInfo *MLI,
+    ArrayRef<GCNPlumbRegionPlanner::Region> Regions) {
+  const auto &ST = MF.getSubtarget<GCNSubtarget>();
+  if (usePlumbRegionPlan() && ST.hasGFX950Insts())
+    Planner.plan(MF, MLI, Regions, PlumbLDSReadIssue);
 }
 
 void GCNPlumbSchedStrategy::finalizeSchedule(LiveIntervals &LIS) {
@@ -2593,6 +2597,8 @@ void GCNScheduleDAGMILive::runSchedStages() {
     LIS->dump();
   }
 #endif
+
+  S.planRegions(MF, MLI, Regions);
 
   while (S.advanceStage()) {
     auto Stage = createSchedStage(S.getCurrentStage());

@@ -1,0 +1,75 @@
+//===- GCNPlumbRegionPlanner.h - Cross-region plan for Plumb ----*- C++ -*-===//
+//
+// Part of the LLVM Project, under the Apache License v2.0 with LLVM Exceptions.
+// See https://llvm.org/LICENSE.txt for license information.
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef LLVM_LIB_TARGET_AMDGPU_GCNPLUMBREGIONPLANNER_H
+#define LLVM_LIB_TARGET_AMDGPU_GCNPLUMBREGIONPLANNER_H
+
+#include "llvm/ADT/ArrayRef.h"
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/CodeGen/MachineBasicBlock.h"
+#include <optional>
+
+namespace llvm {
+
+class MachineFunction;
+class MachineLoopInfo;
+class SIInstrInfo;
+
+namespace PlumbModel {
+
+constexpr unsigned ClocksPerSchedCycle = 4;
+/// Clocks from the end of LDS service to the data return.
+constexpr unsigned LDSReturnLatency = 35;
+/// LDS reads of one wave that can wait for service (one wave per SIMD).
+constexpr unsigned LDSFIFOSize = 4;
+
+bool isCopyStage(const MachineInstr &MI, unsigned Opcode);
+bool isAsyncCopy(const MachineInstr &MI, const SIInstrInfo &TII);
+bool isDSRead(const MachineInstr &MI);
+
+unsigned getLDSReadServiceClocks(const MachineInstr &MI,
+                                 const SIInstrInfo &TII);
+
+unsigned getVALUIssueClocks(const MachineInstr &MI, const SIInstrInfo &TII);
+
+unsigned getLoadedLDSReadLatency(const MachineInstr &MI,
+                                 const SIInstrInfo &TII);
+
+} // namespace PlumbModel
+
+class GCNPlumbRegionPlanner {
+public:
+  using Region =
+      std::pair<MachineBasicBlock::iterator, MachineBasicBlock::iterator>;
+
+  void plan(const MachineFunction &MF, const MachineLoopInfo *MLI,
+            ArrayRef<Region> Regions, bool ModelReadExits);
+
+  /// Scheduler cycles from region end to the first covering wait.
+  std::optional<unsigned> getCopyDeadline(const MachineInstr &MI) const {
+    auto It = CopyDeadline.find(&MI);
+    return It == CopyDeadline.end() ? std::nullopt : std::optional(It->second);
+  }
+
+  unsigned getReadExitLatency(const MachineInstr &MI) const {
+    return ReadExitLatency.lookup(&MI);
+  }
+
+  unsigned getReadSpacing(const MachineInstr &MI) const {
+    return ReadSpacing.lookup(&MI);
+  }
+
+private:
+  DenseMap<const MachineInstr *, unsigned> CopyDeadline;
+  DenseMap<const MachineInstr *, unsigned> ReadExitLatency;
+  DenseMap<const MachineInstr *, unsigned> ReadSpacing;
+};
+
+} // namespace llvm
+
+#endif // LLVM_LIB_TARGET_AMDGPU_GCNPLUMBREGIONPLANNER_H
