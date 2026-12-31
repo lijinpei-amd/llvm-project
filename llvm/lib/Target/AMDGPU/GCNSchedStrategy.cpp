@@ -1001,10 +1001,6 @@ static cl::opt<bool> PlumbRegionPlan(
     cl::desc(
         "Plan gfx950 Plumb FIFO and LDS priorities across scheduling regions"));
 
-static bool usePlumbRegionPlan() {
-  return PlumbRegionPlan && usePlumbTCPFIFO();
-}
-
 static cl::opt<bool> PlumbBufferFirstVMEMSlot(
     "amdgpu-plumb-buffer-first-vmem-slot", cl::Hidden, cl::init(false),
     cl::desc("After a gfx950 Plumb buffer load co-issues at the first VMEM "
@@ -1587,6 +1583,10 @@ public:
 
 } // namespace
 
+bool PlumbModel::useRegionPlan() {
+  return PlumbRegionPlan && usePlumbTCPFIFO();
+}
+
 namespace llvm {
 
 class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
@@ -1831,7 +1831,7 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
       PlumbLoopReady.getNumOccurrences() ? PlumbLoopReady.getValue() : Mixed;
   FillLDSGaps = PlumbLDSSALUFiller.getNumOccurrences()
                     ? PlumbLDSSALUFiller.getValue()
-                    : usePlumbRegionPlan() && DSReadIssueCycles == 1;
+                    : PlumbModel::useRegionPlan() && DSReadIssueCycles == 1;
   RegionWaitStart = LDSWaits.size();
   const bool Retry = std::exchange(RetryVGPRRelief, false);
   PreferVGPRRelief =
@@ -1855,7 +1855,7 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
     Recognizer->setPlumbBufferFirstVMEMSlot(
         PlumbBufferFirstVMEMSlot.getNumOccurrences()
             ? PlumbBufferFirstVMEMSlot.getValue()
-            : usePlumbRegionPlan() && PlumbLDSDMAIssue && !Mixed);
+            : PlumbModel::useRegionPlan() && PlumbLDSDMAIssue && !Mixed);
     CoExecHazard = Recognizer.get();
     Top.HazardRec = std::move(Recognizer);
   }
@@ -1899,7 +1899,7 @@ void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
 
 void GCNPlumbSchedStrategy::addPreIGLPMutations(ScheduleDAGMI &DAG) const {
   // The IGLP group solver must see the required DS read order.
-  if (usePlumbRegionPlan() &&
+  if (PlumbModel::useRegionPlan() &&
       DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
     DAG.addMutation(std::make_unique<PlumbPlannedReadMutation>(Planner));
 }
@@ -1911,7 +1911,7 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
 
   if (PlumbLDSReadLatency)
     DAG.addMutation(std::make_unique<PlumbLDSReadLatencyMutation>());
-  if (usePlumbRegionPlan())
+  if (PlumbModel::useRegionPlan())
     DAG.addMutation(std::make_unique<PlumbLDSReadWaitLatencyMutation>());
 
   if (usePlumbTCPFIFO())
@@ -2098,7 +2098,7 @@ void GCNPlumbSchedStrategy::planRegions(
     const MachineFunction &MF, const MachineLoopInfo *MLI,
     ArrayRef<GCNPlumbRegionPlanner::Region> Regions) {
   const auto &ST = MF.getSubtarget<GCNSubtarget>();
-  if (usePlumbRegionPlan() && ST.hasGFX950Insts())
+  if (PlumbModel::useRegionPlan() && ST.hasGFX950Insts())
     Planner.plan(MF, MLI, Regions, PlumbLDSReadIssue, *Context->LIS);
 }
 

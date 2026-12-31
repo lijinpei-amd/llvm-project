@@ -18,12 +18,20 @@
 
 namespace llvm {
 
+class DominatorTree;
+class Function;
+class GCNSubtarget;
 class LiveIntervals;
 class MachineFunction;
 class MachineLoopInfo;
 class SIInstrInfo;
 
 namespace PlumbModel {
+
+bool usesPlumbScheduler(const Function &F, const GCNSubtarget &ST);
+bool useRegionPlan();
+bool inferLDSAliasScopes(Function &F, const GCNSubtarget &ST,
+                         const DominatorTree *DT);
 
 constexpr unsigned ClocksPerSchedCycle = 4;
 /// Clocks from the end of LDS service to the data return.

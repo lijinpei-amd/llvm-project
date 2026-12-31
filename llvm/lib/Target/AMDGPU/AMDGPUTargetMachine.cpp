@@ -1268,16 +1268,18 @@ GCNTargetMachine::createMachineScheduler(MachineSchedContext *C) const {
   return createGCNMaxOccupancyMachineScheduler(C);
 }
 
+bool PlumbModel::usesPlumbScheduler(const Function &F, const GCNSubtarget &ST) {
+  if (auto Override = MachineSchedRegistry::getCommandLineOverride())
+    return Override == createGCNPlumbMachineScheduler;
+  return !ST.enableSIScheduler() &&
+         AMDGPU::getSchedStrategy(ST.getCLOpts(), F) == "plumb";
+}
+
 ScheduleDAGInstrs *
 GCNTargetMachine::createPostMachineScheduler(MachineSchedContext *C) const {
   const Function &F = C->MF->getFunction();
   const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
-  auto SchedOverride = MachineSchedRegistry::getCommandLineOverride();
-  bool UsePlumb = SchedOverride
-                      ? SchedOverride == createGCNPlumbMachineScheduler
-                      : !ST.enableSIScheduler() &&
-                            AMDGPU::getSchedStrategy(CLOpts, F) == "plumb";
-  if (UsePlumb || useNoopPostScheduler(CLOpts, F))
+  if (PlumbModel::usesPlumbScheduler(F, ST) || useNoopPostScheduler(CLOpts, F))
     return createGCNNoopPostMachineScheduler(C);
 
   ScheduleDAGMI *DAG =

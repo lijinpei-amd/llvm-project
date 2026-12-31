@@ -15,6 +15,7 @@
 #include "AMDGPU.h"
 #include "AMDGPUMemoryUtils.h"
 #include "AMDGPUTargetMachine.h"
+#include "GCNPlumbRegionPlanner.h"
 #include "SIModeRegisterDefaults.h"
 #include "llvm/Analysis/AssumptionCache.h"
 #include "llvm/Analysis/ConstantFolding.h"
@@ -262,6 +263,9 @@ private:
 bool AMDGPUCodeGenPrepareImpl::run() {
   BreakPhiNodesCache.clear();
   bool MadeChange = false;
+  if (ST.hasGFX950Insts() && ST.isWave64() && PlumbModel::useRegionPlan() &&
+      PlumbModel::usesPlumbScheduler(F, ST))
+    MadeChange = PlumbModel::inferLDSAliasScopes(F, ST, SQ.DT);
 
   // Need to use make_early_inc_range because integer division expansion is
   // handled by Transform/Utils, and it can delete instructions such as the
