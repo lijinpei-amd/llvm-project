@@ -279,20 +279,21 @@ define amdgpu_kernel void @ds_wmma_permute(ptr addrspace(3) %base, ptr addrspace
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    v_nop
-; COEXEC-NEXT:    v_dual_mov_b32 v124, s2 :: v_dual_mov_b32 v156, s7
+; COEXEC-NEXT:    v_mov_b32_e32 v124, s2
 ; COEXEC-NEXT:    s_add_co_i32 s6, s6, s3
+; COEXEC-NEXT:    v_mov_b32_e32 v156, s7
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[32:35], v124
+; COEXEC-NEXT:    ds_load_tr16_b128 v[36:39], v124 offset:64
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v156
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v156 offset:64
-; COEXEC-NEXT:    ds_load_tr16_b128 v[36:39], v124 offset:64
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[52:55], v124 offset:320
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[48:51], v124 offset:256
-; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v156 offset:320
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v156 offset:256
+; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v156 offset:320
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[68:71], v124 offset:576
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[64:67], v124 offset:512
-; COEXEC-NEXT:    ds_load_tr16_b128 v[72:75], v156 offset:512
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[76:79], v156 offset:576
+; COEXEC-NEXT:    ds_load_tr16_b128 v[72:75], v156 offset:512
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[84:87], v124 offset:832
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[80:83], v124 offset:768
 ; COEXEC-NEXT:    ds_load_tr16_b128 v[92:95], v156 offset:832
@@ -598,72 +599,76 @@ define amdgpu_kernel void @ds_wmma_block_carried(ptr addrspace(3) %base, ptr add
 ; COEXEC-NEXT:    v_dual_mov_b32 v5, 0 :: v_dual_mov_b32 v6, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v7, 0 :: v_dual_mov_b32 v8, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v9, 0 :: v_dual_mov_b32 v10, 0
-; COEXEC-NEXT:    v_mov_b32_e32 v11, 0
+; COEXEC-NEXT:    v_dual_mov_b32 v11, 0 :: v_dual_mov_b32 v12, 0
+; COEXEC-NEXT:    v_mov_b32_e32 v13, 0
 ; COEXEC-NEXT:    s_load_b64 s[0:1], s[4:5], 0x10 nv
-; COEXEC-NEXT:    v_dual_mov_b32 v12, 0 :: v_dual_mov_b32 v13, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v14, 0 :: v_dual_mov_b32 v15, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v16, 0 :: v_dual_mov_b32 v17, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v18, 0 :: v_dual_mov_b32 v19, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v20, 0 :: v_dual_mov_b32 v21, 0
 ; COEXEC-NEXT:    v_dual_mov_b32 v22, 0 :: v_dual_mov_b32 v23, 0
-; COEXEC-NEXT:    s_wait_kmcnt 0x0
-; COEXEC-NEXT:    v_dual_mov_b32 v28, s2 :: v_dual_mov_b32 v24, 0
-; COEXEC-NEXT:    v_dual_mov_b32 v25, 0 :: v_dual_mov_b32 v26, 0
-; COEXEC-NEXT:    v_mov_b32_e32 v27, 0
-; COEXEC-NEXT:    ds_load_tr16_b128 v[32:35], v28
-; COEXEC-NEXT:    ds_load_tr16_b128 v[36:39], v28 offset:64
-; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v28 offset:128
-; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v28 offset:192
-; COEXEC-NEXT:    ds_load_tr16_b128 v[48:51], v28 offset:256
-; COEXEC-NEXT:    ds_load_tr16_b128 v[52:55], v28 offset:320
-; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v28 offset:384
-; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v28 offset:448
-; COEXEC-NEXT:    v_mov_b32_e32 v28, 0
 ; COEXEC-NEXT:    s_mov_b32 s8, 0
-; COEXEC-NEXT:    v_mov_b32_e32 v29, 0
+; COEXEC-NEXT:    v_mov_b32_e32 v24, 0
 ; COEXEC-NEXT:    s_mov_b32 s9, s8
+; COEXEC-NEXT:    v_mov_b32_e32 v25, 0
 ; COEXEC-NEXT:    s_mov_b32 s10, s8
+; COEXEC-NEXT:    v_mov_b32_e32 v26, 0
 ; COEXEC-NEXT:    s_mov_b32 s11, s8
+; COEXEC-NEXT:    v_mov_b32_e32 v27, 0
 ; COEXEC-NEXT:    s_mov_b32 s12, s8
+; COEXEC-NEXT:    v_mov_b32_e32 v28, 0
 ; COEXEC-NEXT:    s_mov_b32 s13, s8
-; COEXEC-NEXT:    s_bitcmp1_b32 s0, 0
+; COEXEC-NEXT:    v_mov_b32_e32 v29, 0
 ; COEXEC-NEXT:    s_mov_b32 s14, s8
 ; COEXEC-NEXT:    v_mov_b32_e32 v30, 0
-; COEXEC-NEXT:    s_cselect_b32 vcc_lo, exec_lo, 0
 ; COEXEC-NEXT:    s_mov_b32 s15, s8
 ; COEXEC-NEXT:    v_mov_b32_e32 v31, 0
+; COEXEC-NEXT:    s_wait_kmcnt 0x0
+; COEXEC-NEXT:    s_bitcmp1_b32 s0, 0
+; COEXEC-NEXT:    v_mov_b64_e32 v[38:39], s[14:15]
+; COEXEC-NEXT:    v_mov_b64_e32 v[36:37], s[12:13]
+; COEXEC-NEXT:    v_mov_b64_e32 v[34:35], s[10:11]
+; COEXEC-NEXT:    v_mov_b64_e32 v[32:33], s[8:9]
+; COEXEC-NEXT:    s_cselect_b32 vcc_lo, exec_lo, 0
+; COEXEC-NEXT:    v_mov_b32_e32 v68, s2
 ; COEXEC-NEXT:    s_add_co_i32 s0, s2, s1
-; COEXEC-NEXT:    v_mov_b64_e32 v[70:71], s[14:15]
-; COEXEC-NEXT:    v_mov_b64_e32 v[68:69], s[12:13]
-; COEXEC-NEXT:    v_mov_b64_e32 v[66:67], s[10:11]
-; COEXEC-NEXT:    v_mov_b64_e32 v[64:65], s[8:9]
+; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v68
+; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v68 offset:64
+; COEXEC-NEXT:    ds_load_tr16_b128 v[48:51], v68 offset:128
+; COEXEC-NEXT:    ds_load_tr16_b128 v[52:55], v68 offset:192
+; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v68 offset:256
+; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v68 offset:320
+; COEXEC-NEXT:    ds_load_tr16_b128 v[64:67], v68 offset:384
+; COEXEC-NEXT:    ds_load_tr16_b128 v[68:71], v68 offset:448
 ; COEXEC-NEXT:    s_wait_dscnt 0x0
 ; COEXEC-NEXT:  .LBB2_1: ; %loop
 ; COEXEC-NEXT:    ; =>This Inner Loop Header: Depth=1
 ; COEXEC-NEXT:    s_wait_dscnt 0x4
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[32:39], v[40:47], v[24:31]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[40:47], v[48:55], v[24:31]
 ; COEXEC-NEXT:    v_mov_b32_e32 v72, s0
 ; COEXEC-NEXT:    s_add_co_i32 s0, s0, s1
 ; COEXEC-NEXT:    s_wait_dscnt 0x0
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[48:55], v[56:63], v[16:23]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[8:15], v[64:71], v[64:71], v[8:15]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[0:7], v[64:71], v[64:71], v[0:7]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[32:39], v[40:47], v[24:31]
-; COEXEC-NEXT:    ds_load_tr16_b128 v[32:35], v72
-; COEXEC-NEXT:    ds_load_tr16_b128 v[36:39], v72 offset:64
-; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v72 offset:128
-; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v72 offset:192
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[48:55], v[56:63], v[16:23]
-; COEXEC-NEXT:    ds_load_tr16_b128 v[48:51], v72 offset:256
-; COEXEC-NEXT:    ds_load_tr16_b128 v[52:55], v72 offset:320
-; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v72 offset:384
-; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v72 offset:448
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[8:15], v[64:71], v[64:71], v[8:15]
-; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[0:7], v[64:71], v[64:71], v[0:7]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[56:63], v[64:71], v[16:23]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[8:15], v[32:39], v[32:39], v[8:15]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[0:7], v[32:39], v[32:39], v[0:7]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[24:31], v[40:47], v[48:55], v[24:31]
+; COEXEC-NEXT:    ds_load_tr16_b128 v[40:43], v72
+; COEXEC-NEXT:    ds_load_tr16_b128 v[44:47], v72 offset:64
+; COEXEC-NEXT:    ds_load_tr16_b128 v[48:51], v72 offset:128
+; COEXEC-NEXT:    ds_load_tr16_b128 v[52:55], v72 offset:192
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[16:23], v[56:63], v[64:71], v[16:23]
+; COEXEC-NEXT:    ds_load_tr16_b128 v[56:59], v72 offset:256
+; COEXEC-NEXT:    ds_load_tr16_b128 v[60:63], v72 offset:320
+; COEXEC-NEXT:    ds_load_tr16_b128 v[64:67], v72 offset:384
+; COEXEC-NEXT:    ds_load_tr16_b128 v[68:71], v72 offset:448
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[8:15], v[32:39], v[32:39], v[8:15]
+; COEXEC-NEXT:    v_wmma_f32_16x16x32_f16 v[0:7], v[32:39], v[32:39], v[0:7]
 ; COEXEC-NEXT:    s_cbranch_vccnz .LBB2_1
 ; COEXEC-NEXT:  ; %bb.2: ; %end
 ; COEXEC-NEXT:    s_load_b64 s[0:1], s[4:5], 0x8 nv
-; COEXEC-NEXT:    s_wait_dscnt 0x7
+; COEXEC-NEXT:    v_nop
+; COEXEC-NEXT:    v_nop
+; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    v_nop
 ; COEXEC-NEXT:    v_mov_b32_e32 v32, 0
 ; COEXEC-NEXT:    s_wait_kmcnt 0x0

@@ -40,6 +40,7 @@ class SIMachineFunctionInfo;
 class SIRegisterInfo;
 class GCNSubtarget;
 class GCNSchedStage;
+class GCNHazardRecognizer;
 
 enum class GCNSchedStageID : unsigned {
   OccInitialSchedule = 0,
@@ -61,12 +62,14 @@ raw_ostream &operator<<(raw_ostream &OS, const GCNSchedStageID &StageID);
 /// heuristics to determine excess/critical pressure sets.
 class GCNSchedStrategy : public GenericScheduler {
 protected:
+  bool RetryStalledTopPick = false;
+
   SUnit *pickNodeBidirectional(bool &IsTopNode, bool &PickedPending);
 
   void pickNodeFromQueue(SchedBoundary &Zone, const CandPolicy &ZonePolicy,
                          const RegPressureTracker &RPTracker,
                          SchedCandidate &Cand, bool &IsPending,
-                         bool IsBottomUp);
+                         bool IsBottomUp, bool ReadyNowOnly = false);
 
   void initCandidate(SchedCandidate &Cand, SUnit *SU, bool AtTop,
                      const RegPressureTracker &RPTracker,
@@ -232,6 +235,7 @@ public:
 };
 
 class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
+  GCNHazardRecognizer *CoExecHazard = nullptr;
 protected:
   bool tryCandidate(SchedCandidate &Cand, SchedCandidate &TryCand,
                     SchedBoundary *Zone) const override;
@@ -244,6 +248,7 @@ public:
                   MachineBasicBlock::iterator End,
                   unsigned NumRegionInstrs) override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
+  void schedNode(SUnit *SU, bool IsTopNode) override;
 };
 
 /// The goal of this scheduling strategy is to maximize memory clause for a

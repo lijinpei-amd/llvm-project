@@ -42,15 +42,15 @@ public:
   /// Operating mode for the hazard recognizer. Two independent properties
   /// follow from it.
   ///
-  /// The scheduler modes (PreRA, PostRA) report a hazard so that the scheduler
+  /// The scheduler modes report a hazard so that the scheduler
   /// can pick some other instruction, and to do that they track pipeline state
   /// across the cycles they are told about. HazardRecognizerMode inserts s_nop
   /// or v_nop to ensure correctness of the generated code.
   ///
-  /// Operands are physical registers in every mode but PreRA, so hazards
+  /// After register allocation, operands are physical registers, so hazards
   /// defined by register dependences are checked only when hasPhysRegs()
   /// holds.
-  enum class OperatingMode { PreRA, PostRA, HazardRecognizerMode };
+  enum class OperatingMode { PreRA, Plumb, PostRA, HazardRecognizerMode };
 
 private:
   // Operating mode determines which hazards are checked.
@@ -97,6 +97,7 @@ private:
   /// Current stage within the WMMA co-execution window (0-based).
   /// nullopt when not in a WMMA window.
   std::optional<unsigned> CurrentCoExecStage;
+  bool EmittedUnpackedVALU = false;
 
   /// Tracks cycles until TRANS can be issued again (back-to-back TRANS hazard).
   unsigned CyclesUntilTRANS = 0;
@@ -118,8 +119,7 @@ private:
   /// Returns stall cycles needed before MI can be issued in the current slot.
   unsigned checkWMMACoexecSlot(const MachineInstr &MI) const;
 
-  /// Check TRANS-after-TRANS hazard. Returns stall cycles if MI is TRANS
-  /// or multi-cycle VALU and a previous TRANS shadow is still active.
+  /// Return the issue delay caused by a previously issued TRANS.
   unsigned checkTRANSHazard(const MachineInstr &MI) const;
 
   /// Check multi-cycle VALU hazard. Returns stall cycles if MI is a VALU
@@ -297,7 +297,9 @@ public:
   ~GCNHazardRecognizer();
 
   /// Returns true if running in pre-RA scheduling mode.
-  bool isPreRA() const { return Mode == OperatingMode::PreRA; }
+  bool isPreRA() const {
+    return Mode == OperatingMode::PreRA || Mode == OperatingMode::Plumb;
+  }
 
   /// Returns true if running in post-RA scheduling mode.
   bool isPostRA() const { return Mode == OperatingMode::PostRA; }
@@ -318,6 +320,13 @@ public:
   // Co-execution Window Queries
   //===--------------------------------------------------------------------===//
 
+  static bool supportsCoExecWindowModel(const GCNSubtarget &ST);
+
+  bool schedulesAsUnpackedVALU(const MachineInstr &MI) const;
+  bool emittedUnpackedVALU() const { return EmittedUnpackedVALU; }
+
+  unsigned getPlumbTRANSWait() const;
+
   /// Get the CoExecMask for a given instruction.
   static AMDGPU::CoExecMaskT getCoExecMaskForMI(const MachineInstr &MI,
                                                 const SIInstrInfo &TII);
@@ -331,6 +340,12 @@ public:
   void EmitInstruction(SUnit *SU) override;
   void EmitInstruction(MachineInstr *MI) override;
   HazardType getHazardType(SUnit *SU, int Stalls) override;
+
+  /// Wait states between an overlapping VALU def and use.
+  static int getVALUDataDepWaitStates(const MachineOperand &Def,
+                                      const MachineOperand &Use,
+                                      const GCNSubtarget &ST,
+                                      const TargetSchedModel &SchedModel);
 
   /// Returns the number of wait states until all hazards for \p MI are
   /// resolved. This is useful for scheduling heuristics that want

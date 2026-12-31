@@ -1,0 +1,80 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -debug-only=gcn-hazard-recognizer,gcn-hazard-recognizer-verbose -filetype=null %s 2>&1 | FileCheck %s
+
+# A COPY takes the co-execution class of the instruction it is lowered to: SALU
+# if both sides are scalar registers, VALU if either side is a VGPR or an AGPR.
+
+# The m0 write issues in the MFMA window, between the two DMAs that read m0.
+# CHECK-LABEL: PreRA hazard recognizer: scalar_copy_to_m0
+# CHECK:      Stage 2{{.*}}Emit [VALU]: GLOBAL_LOAD_LDS_DWORDX4 $vgpr0_vgpr1,
+# CHECK:      Stage {{[3-7]}}{{.*}}Emit [SALU]: $m0 = COPY %s:sreg_32
+# CHECK:      Emit [VALU]: GLOBAL_LOAD_LDS_DWORDX4 $vgpr2_vgpr3,
+
+# CHECK-LABEL: PreRA hazard recognizer: scalar_copies
+# CHECK:      Stage 1{{.*}}Emit [SALU]: %a:sreg_32 = COPY %s:sreg_32
+# CHECK:      Stage 2{{.*}}Emit [SALU]: %b:sreg_64 = COPY %d:sreg_64
+
+# A vector copy must not take stage 1, which accepts SALU only.
+# CHECK-LABEL: PreRA hazard recognizer: vector_copies
+# CHECK:      CoExec stall: stage=1{{.*}}mask=VALU -> stall 1 (next allowed=2)
+# CHECK-NOT:  Stage 1{{.*}}Emit
+# CHECK:      Stage 2{{.*}}Emit [VALU]: %a:vgpr_32 = COPY %v:vgpr_32
+# CHECK:      Stage 3{{.*}}Emit [VALU]: %b:vgpr_32 = COPY %s:sreg_32
+# CHECK:      Stage 4{{.*}}Emit [VALU]: %c:vgpr_32 = COPY %g:agpr_32
+# CHECK:      Stage 5{{.*}}Emit [VALU]: %d:agpr_32 = COPY %v:vgpr_32
+# CHECK:      Stage 6{{.*}}Emit [VALU]: %e:av_32 = COPY %v:vgpr_32
+
+---
+name: scalar_copy_to_m0
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $sgpr0, $m0, $vgpr0_vgpr1, $vgpr2_vgpr3, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %s:sreg_32 = COPY $sgpr0
+
+  bb.1:
+    liveins: $m0, $vgpr0_vgpr1, $vgpr2_vgpr3, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    ; The $vgpr8 operands keep the first DMA after the MFMA.
+    %m:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec, implicit undef $vgpr8
+    GLOBAL_LOAD_LDS_DWORDX4 $vgpr0_vgpr1, 0, 0, implicit $m0, implicit $exec, implicit-def dead $vgpr8 :: (load (s128), addrspace 1), (store (s128), addrspace 3)
+    $m0 = COPY %s
+    GLOBAL_LOAD_LDS_DWORDX4 $vgpr2_vgpr3, 0, 0, implicit $m0, implicit $exec :: (load (s128), addrspace 1), (store (s128), addrspace 3)
+    S_ENDPGM 0, implicit %m
+...
+---
+name: scalar_copies
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $sgpr0, $sgpr2_sgpr3, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %s:sreg_32 = COPY $sgpr0
+    %d:sreg_64 = COPY $sgpr2_sgpr3
+
+  bb.1:
+    liveins: $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %m:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec
+    %a:sreg_32 = COPY %s
+    %b:sreg_64 = COPY %d
+    S_ENDPGM 0, implicit %m, implicit %a, implicit %b
+...
+---
+name: vector_copies
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $sgpr0, $agpr0, $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %s:sreg_32 = COPY $sgpr0
+    %v:vgpr_32 = COPY $vgpr0
+    %g:agpr_32 = COPY $agpr0
+
+  bb.1:
+    liveins: $vgpr4_vgpr5_vgpr6_vgpr7, $mode, $exec
+    %m:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec
+    %a:vgpr_32 = COPY %v
+    %b:vgpr_32 = COPY %s
+    %c:vgpr_32 = COPY %g
+    %d:agpr_32 = COPY %v
+    %e:av_32 = COPY %v
+    S_ENDPGM 0, implicit %m, implicit %a, implicit %b, implicit %c, implicit %d, implicit %e
+...

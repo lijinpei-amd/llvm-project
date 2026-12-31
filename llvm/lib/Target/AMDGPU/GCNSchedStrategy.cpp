@@ -46,6 +46,7 @@
 #include <limits>
 
 #define DEBUG_TYPE "machine-scheduler"
+#define DEBUG_TYPE_STALL_RETRY "plumb-sched-retry"
 
 using namespace llvm;
 
@@ -476,7 +477,7 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
                                          const CandPolicy &ZonePolicy,
                                          const RegPressureTracker &RPTracker,
                                          SchedCandidate &Cand, bool &IsPending,
-                                         bool IsBottomUp) {
+                                         bool IsBottomUp, bool ReadyNowOnly) {
   const SIRegisterInfo *SRI = static_cast<const SIRegisterInfo *>(TRI);
   ArrayRef<unsigned> Pressure = RPTracker.getRegSetPressureAtPos();
   unsigned SGPRPressure = 0;
@@ -500,6 +501,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
   LLVM_DEBUG(dbgs() << "Available Q:\n");
   ReadyQueue &AQ = Zone.Available;
   for (SUnit *SU : AQ) {
+    if (ReadyNowOnly && SU->TopReadyCycle > Zone.getCurrCycle())
+      continue;
 
     SchedCandidate TryCand(ZonePolicy);
     initCandidate(TryCand, SU, Zone.isTop(), RPTracker, SRI, SGPRPressure,
@@ -518,8 +521,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
     }
   }
 
-  if (!shouldCheckPending(CLOpts.scheduler_pending_queue_limit, Zone,
-                          SchedModel))
+  if (ReadyNowOnly ||
+      !shouldCheckPending(CLOpts.scheduler_pending_queue_limit, Zone, SchedModel))
     return;
 
   LLVM_DEBUG(dbgs() << "Pending Q:\n");
@@ -654,20 +657,48 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
   }
   bool PickedPending;
   SUnit *SU;
-  do {
+  // Set once the best top candidate would stall. From then on, pick only from
+  // the candidates that can issue in the current cycle.
+  bool FillStall = false;
+  for (;;) {
     PickedPending = false;
     if (RegionPolicy.OnlyTopDown) {
       SU =
           pickOnlyChoice(CLOpts.scheduler_pending_queue_limit, Top, SchedModel);
+      unsigned Cycle = Top.getCurrCycle();
+      // pickOnlyChoice() moved every node with a hazard to Pending, but under a
+      // buffered model Available can hold nodes that wait for an operand.
+      if (FillStall && llvm::none_of(Top.Available, [Cycle](const SUnit *Node) {
+            return Node->TopReadyCycle <= Cycle;
+          })) {
+        // Latencies and hazards expire with time, so this makes progress.
+        Top.bumpCycle(Cycle + 1);
+        continue;
+      }
       if (!SU) {
         CandPolicy NoPolicy;
         TopCand.reset(NoPolicy);
         pickNodeFromQueue(Top, NoPolicy, DAG->getTopRPTracker(), TopCand,
-                          PickedPending,
-                          /*IsBottomUp=*/false);
+                          PickedPending, /*IsBottomUp=*/false,
+                          /*ReadyNowOnly=*/FillStall);
         assert(TopCand.Reason != NoCand && "failed to find a candidate");
         SU = TopCand.SU;
       }
+      bool MayStall =
+          PickedPending || (Top.Available.size() == 1 && !Top.Pending.empty());
+      if (RetryStalledTopPick && !FillStall && MayStall &&
+          SchedModel->getMicroOpBufferSize() == 1 &&
+          (SU->TopReadyCycle > Cycle || Top.checkHazard(SU))) {
+        DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY,
+                        dbgs() << "Retrying top pick at cycle " << Cycle << ": "
+                               << *SU << " would stall\n");
+        FillStall = true;
+        continue;
+      }
+      DEBUG_WITH_TYPE(DEBUG_TYPE_STALL_RETRY, if (FillStall) {
+        dbgs() << "Retried top pick: " << *SU << " at cycle " << Cycle
+               << ' ' << *SU->getInstr();
+      });
       IsTopNode = true;
     } else if (RegionPolicy.OnlyBottomUp) {
       SU =
@@ -685,7 +716,9 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
     } else {
       SU = pickNodeBidirectional(IsTopNode, PickedPending);
     }
-  } while (SU->isScheduled);
+    if (!SU->isScheduled)
+      break;
+  }
 
   if (PickedPending) {
     unsigned ReadyCycle = IsTopNode ? SU->TopReadyCycle : SU->BotReadyCycle;
@@ -912,12 +945,21 @@ public:
 GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
     : GCNSchedStrategy(C) {
   SchedStages.push_back(GCNSchedStageID::ILPInitialSchedule);
+  RetryStalledTopPick = true;
 }
 
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
-  AMDGPU::addCacheCapacityHazardRecognizer(
-      Top.HazardRec, DAG->MF.getSubtarget<GCNSubtarget>());
+  const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  CoExecHazard = nullptr;
+  if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
+    auto Recognizer = std::make_unique<GCNHazardRecognizer>(
+        DAG->MF, GCNHazardRecognizer::OperatingMode::Plumb);
+    CoExecHazard = Recognizer.get();
+    Top.HazardRec = std::move(Recognizer);
+  }
+
+  AMDGPU::addCacheCapacityHazardRecognizer(Top.HazardRec, ST);
 }
 
 void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
@@ -930,6 +972,14 @@ void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
 
 void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   DAG.addMutation(std::make_unique<PlumbMFMAOrderMutation>());
+}
+
+void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
+  GCNSchedStrategy::schedNode(SU, IsTopNode);
+  if (CoExecHazard && CoExecHazard->emittedUnpackedVALU()) {
+    ++SU->TopReadyCycle;
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+  }
 }
 
 bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
@@ -957,6 +1007,13 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
     // Prioritize instructions that read unbuffered resources by stall cycles.
     if (tryLess(Zone->getLatencyStallCycles(TryCand.SU),
                 Zone->getLatencyStallCycles(Cand.SU), TryCand, Cand, Stall))
+      return TryCand.Reason != NoCand;
+
+    if (CoExecHazard && TryCand.SU->TopReadyCycle <= Zone->getCurrCycle() &&
+        Cand.SU->TopReadyCycle <= Zone->getCurrCycle() &&
+        tryLess(CoExecHazard->schedulesAsUnpackedVALU(*TryCand.SU->getInstr()),
+                CoExecHazard->schedulesAsUnpackedVALU(*Cand.SU->getInstr()),
+                TryCand, Cand, ResourceDemand))
       return TryCand.Reason != NoCand;
 
     // Avoid critical resource consumption and balance the schedule.

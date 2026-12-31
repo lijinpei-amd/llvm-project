@@ -1,0 +1,38 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -verify-machineinstrs -debug-only=machine-scheduler -o /dev/null %s 2>&1 | FileCheck %s
+
+# The e32 swap occupies two issue slots even when the next instruction is scalar.
+# CHECK-LABEL: swap_e32:%bb.0
+# CHECK: Scheduling SU(0) {{.*}}V_PERMLANE32_SWAP_B32_e32
+# CHECK: Max MOps 2 at cycle 0
+# CHECK: Scheduling SU(1) {{.*}}S_ADD_I32
+# CHECK: Max MOps 1 at cycle 2
+
+# The change does not cover the e64 encoding.
+# CHECK-LABEL: swap_e64:%bb.0
+# CHECK: Scheduling SU(0) {{.*}}V_PERMLANE32_SWAP_B32_e64
+# CHECK: Max MOps 1 at cycle 0
+# CHECK: Scheduling SU(1) {{.*}}S_ADD_I32
+# CHECK: Max MOps 1 at cycle 1
+
+---
+name: swap_e32
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr1, $sgpr0, $exec
+    $vgpr0, $vgpr1 = V_PERMLANE32_SWAP_B32_e32 $vgpr0, $vgpr1, implicit $exec
+    %0:sreg_32 = S_ADD_I32 $sgpr0, 1, implicit-def dead $scc
+    S_ENDPGM 0, implicit $vgpr0, implicit $vgpr1, implicit %0
+...
+---
+name: swap_e64
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr1, $sgpr0, $exec
+    %0:vgpr_32, %1:vgpr_32 = V_PERMLANE32_SWAP_B32_e64 $vgpr0, $vgpr1, 0, 0, implicit $exec
+    %2:sreg_32 = S_ADD_I32 $sgpr0, 1, implicit-def dead $scc
+    S_ENDPGM 0, implicit %0, implicit %1, implicit %2
+...

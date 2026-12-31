@@ -30,7 +30,7 @@ body: |
 # CHECK-NOT:     SU(3): Ord
 # CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
 # CHECK-NOT:     SU(2): Ord
-# CHECK:         SU(4): Data Latency=4 Reg=%3
+# CHECK:         SU(4): Data Latency=9 Reg=%3
 # CHECK:         SU(7): Ord Latency=4 Barrier
 
 ---

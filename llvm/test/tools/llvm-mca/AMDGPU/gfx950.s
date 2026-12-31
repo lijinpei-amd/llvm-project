@@ -2,7 +2,7 @@
 
 # CHECK: Iterations:        1
 # CHECK: Instructions:      133
-# CHECK: Total Cycles:      1101
+# CHECK: Total Cycles:      909
 # CHECK: Total uOps:        133
 
 v_mfma_f32_16x16x32_f16 a[0:3], a[0:3], a[0:3], a[0:3] blgp:1

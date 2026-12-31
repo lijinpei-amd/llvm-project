@@ -92,11 +92,11 @@ body: |
     ; CHECK-LABEL: name: partial_redef_chain
     ; CHECK: %a:vgpr_32 = IMPLICIT_DEF
     ; CHECK-NEXT: %mfma:areg_128_align2 = V_MFMA_F32_16X16X4F32_e64 %a, %a, 0, 0, 0, 0, implicit $mode, implicit $exec
-    ; CHECK-NEXT: %p0:vreg_1024 = IMPLICIT_DEF
     ; CHECK-NEXT: [[COPY:%[0-9]+]]:vreg_128_align2 = COPY %mfma
     ; CHECK-NEXT: %r:vgpr_32 = V_MUL_F32_e32 0, [[COPY]].sub1, implicit $mode, implicit $exec
     ; CHECK-NEXT: %mfma.sub0:areg_128_align2 = COPY %r
     ; CHECK-NEXT: %acc:areg_128_align2 = V_MFMA_F32_16X16X4F32_e64 %a, %a, %mfma, 0, 0, 0, implicit $mode, implicit $exec
+    ; CHECK-NEXT: %p0:vreg_1024 = IMPLICIT_DEF
     ; CHECK-NEXT: %p1:vreg_1024 = IMPLICIT_DEF
     ; CHECK-NEXT: %p2:vreg_1024 = IMPLICIT_DEF
     ; CHECK-NEXT: %p3:vreg_1024 = IMPLICIT_DEF

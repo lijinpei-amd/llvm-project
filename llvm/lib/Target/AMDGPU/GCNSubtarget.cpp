@@ -18,6 +18,7 @@
 #include "AMDGPURegisterBankInfo.h"
 #include "AMDGPUSelectionDAGInfo.h"
 #include "AMDGPUTargetMachine.h"
+#include "GCNHazardRecognizer.h"
 #include "SIMachineFunctionInfo.h"
 #include "Utils/AMDGPUBaseInfo.h"
 #include "llvm/ADT/SmallString.h"
@@ -880,13 +881,23 @@ void GCNSubtarget::adjustSchedDependency(
       --Lat;
     }
     Dep.setLatency(Lat);
-  } else if (Dep.getLatency() == 0 && Dep.getReg() == AMDGPU::VCC_LO) {
-    // Work around the fact that SIInstrInfo::fixImplicitOperands modifies
-    // implicit operands which come from the MCInstrDesc, which can fool
-    // ScheduleDAGInstrs::addPhysRegDataDeps into treating them as implicit
-    // pseudo operands.
-    Dep.setLatency(InstrInfo.getSchedModel().computeOperandLatency(
-        DefI, DefOpIdx, UseI, UseOpIdx));
+  } else {
+    if (Dep.getLatency() == 0 && Dep.getReg() == AMDGPU::VCC_LO) {
+      // Work around the fact that SIInstrInfo::fixImplicitOperands modifies
+      // implicit operands which come from the MCInstrDesc, which can fool
+      // ScheduleDAGInstrs::addPhysRegDataDeps into treating them as implicit
+      // pseudo operands.
+      Dep.setLatency(InstrInfo.getSchedModel().computeOperandLatency(
+          DefI, DefOpIdx, UseI, UseOpIdx));
+    }
+
+    if (hasGFX950Insts() &&
+        (Dep.getReg().isVirtual() ||
+         getRegisterInfo()->regsOverlap(Dep.getReg(), AMDGPU::VCC)))
+      if (int WaitStates = GCNHazardRecognizer::getVALUDataDepWaitStates(
+              DefI->getOperand(DefOpIdx), UseI->getOperand(UseOpIdx), *this,
+              *SchedModel))
+        Dep.setLatency(std::max(Dep.getLatency(), unsigned(WaitStates + 1)));
   }
 }
 

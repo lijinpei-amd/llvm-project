@@ -169,10 +169,27 @@ CoExecInfo llvm::AMDGPU::getMFMACoExecInfo(unsigned Opcode,
   llvm_unreachable("unknown MFMA variant");
 }
 
+/// Classify a COPY as the instruction SIInstrInfo::copyPhysReg expands it to.
+/// Copies between scalar registers become S_MOV, S_CSELECT or S_CMP. A VGPR or
+/// AGPR on either side needs a VALU instruction. Allocatable register classes
+/// do not mix scalar and vector registers, so this is known before RA.
+static InstructionFlavor classifyCopyFlavor(const MachineInstr &MI,
+                                            const SIInstrInfo &SII) {
+  const MachineRegisterInfo &MRI = MI.getMF()->getRegInfo();
+  const SIRegisterInfo &TRI = SII.getRegisterInfo();
+  bool IsScalar = TRI.isSGPRReg(MRI, MI.getOperand(0).getReg()) &&
+                  TRI.isSGPRReg(MRI, MI.getOperand(1).getReg());
+  return IsScalar ? InstructionFlavor::SALU
+                  : InstructionFlavor::SingleCycleVALU;
+}
+
 InstructionFlavor llvm::AMDGPU::classifyFlavor(const MachineInstr &MI,
                                                const SIInstrInfo &SII) {
   if (MI.isDebugInstr())
     return InstructionFlavor::Other;
+
+  if (MI.isCopy())
+    return classifyCopyFlavor(MI, SII);
 
   unsigned Opc = MI.getOpcode();
 

@@ -7407,8 +7407,11 @@ bool SIInstrInfo::isNeverCoissue(MachineInstr &MI) const {
   if (!isVALU(MI, /*AllowLDSDMA=*/false))
     return false;
 
-  // V_COS, V_EXP, V_RCP, etc.
-  if (isTRANS(MI))
+  // V_COS, V_EXP, V_RCP, etc. On gfx950, non-DPMACC (FP32/FP16) TRANS
+  // co-issues with MFMA; keep gfx940/gfx942 and FP64 (DPMACC) TRANS
+  // conservative.
+  if (isTRANS(MI) &&
+      (!IsGFX950Only || AMDGPU::isDPMACCInstruction(MI.getOpcode())))
     return true;
 
   // DOT2, DOT2C, DOT4, etc.
