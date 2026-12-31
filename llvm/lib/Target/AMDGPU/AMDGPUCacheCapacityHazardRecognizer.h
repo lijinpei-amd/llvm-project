@@ -80,15 +80,15 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
   void simulateAdvanceCycles(int Stalls, unsigned &RemBytesScaled,
                              unsigned &RemInstrs) const;
 
-  bool canIssueBytes(unsigned Bytes, int Stalls) const;
+  bool canIssueBytes(unsigned ScaledBytes, int Stalls) const;
 
   bool canWaitLessThanInstr(unsigned InstrCount, int Stalls) const;
 
-  void issueBytes(unsigned Bytes, bool FillCache);
+  void issueBytes(unsigned ScaledBytes, bool FillCache);
 
   void waitLessThanInstr(unsigned InstrCount);
 
-  unsigned getEffectiveCacheBytes(const MachineInstr *MI) const;
+  unsigned getScaledCacheBytes(const MachineInstr *MI) const;
 
   HazardType getHazardType(MachineInstr *MI, int Stalls);
 

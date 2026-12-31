@@ -15,11 +15,15 @@
 #include "AMDGPUWaitcntUtils.h"
 #include "GCNSubtarget.h"
 #include "SIInstrInfo.h"
+#include "llvm/ADT/Twine.h"
 #include "llvm/CodeGen/MultiHazardRecognizer.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/Debug.h"
+#include "llvm/Support/ErrorHandling.h"
+#include "llvm/Support/MathExtras.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <numeric>
 #include <optional>
 #include <utility>
@@ -115,6 +119,10 @@ CacheCapacityHazardRecognizer *addCacheCapacityHazardRecognizer(
 /// pathologically large allocation per scheduling region.
 static constexpr unsigned MaxLatencyClamp = 10000;
 
+/// Bound the per-region history to about 8 MiB, including at fractional
+/// drain rates. This also leaves room for latency and the empty ring slot.
+static constexpr unsigned MaxScaledCapacity = 1u << 20;
+
 namespace {
 unsigned getFallbackVMEMBytes(const MachineInstr &MI) {
   if (!MI.mayLoad() && !MI.mayStore())
@@ -145,26 +153,35 @@ std::optional<unsigned> getInstrVMCNT(MachineInstr *MI, AMDGPU::IsaVersion IV) {
 }
 } // namespace
 
-unsigned CacheCapacityHazardRecognizer::getEffectiveCacheBytes(
+unsigned CacheCapacityHazardRecognizer::getScaledCacheBytes(
     const MachineInstr *MI) const {
-  unsigned Res = 0;
+  uint64_t Res = 0;
   for (auto *MMO : MI->memoperands()) {
     auto AS = MMO->getAddrSpace();
     if (AS == AMDGPUAS::FLAT_ADDRESS || AS == AMDGPUAS::GLOBAL_ADDRESS ||
         AS == AMDGPUAS::BUFFER_RESOURCE) {
       auto MMOSize = MMO->getSize();
       if (MMOSize.hasValue() && MMOSize.isPrecise() && !MMOSize.isScalable())
-        Res += (unsigned)MMOSize.getValue().getFixedValue();
+        Res = SaturatingAdd(Res, MMOSize.getValue().getFixedValue());
     }
   }
   if (Res == 0)
     Res = getFallbackVMEMBytes(*MI);
-  if (Res > 0) {
-    if (SIInstrInfo::mayWriteLDSThroughDMA(*MI))
-      Res = std::max(Res, LdsDmaMinBytes);
-    Res = std::max(Res, MinBytes);
+  if (!Res)
+    return 0;
+  if (SIInstrInfo::mayWriteLDSThroughDMA(*MI))
+    Res = std::max<uint64_t>(Res, LdsDmaMinBytes);
+  Res = std::max<uint64_t>(Res, MinBytes);
+
+  // Clamp before scaling so even a very large minimum charge cannot wrap.
+  // An oversized access can issue once the cache has fully drained.
+  unsigned CapacityBytes = ScaledCapacityBytes / BytesScaleFactor;
+  if (Res > CapacityBytes) {
+    LLVM_DEBUG(dbgs() << "L1Hazard: clamping footprint from " << Res << " to "
+                      << CapacityBytes << " bytes\n");
+    return ScaledCapacityBytes;
   }
-  return Res;
+  return Res * BytesScaleFactor;
 }
 
 CacheCapacityHazardRecognizer::CacheCapacityHazardRecognizer(
@@ -182,10 +199,14 @@ CacheCapacityHazardRecognizer::CacheCapacityHazardRecognizer(
   unsigned GCD = std::gcd(DrainRate.Dividend, DrainRate.Divisor);
   ScaledDrainPerCycle = DrainRate.Dividend / GCD;
   BytesScaleFactor = DrainRate.Divisor / GCD;
-  ScaledCapacityBytes = CapacityBytes * BytesScaleFactor;
+  uint64_t ScaledCapacity = uint64_t(CapacityBytes) * BytesScaleFactor;
+  if (ScaledCapacity > MaxScaledCapacity)
+    reportFatalUsageError(Twine("scaled L1 capacity exceeds ") +
+                          Twine(MaxScaledCapacity) +
+                          " (check -amdgpu-l1-bytes and -amdgpu-l1-speed)");
+  ScaledCapacityBytes = ScaledCapacity;
   unsigned MaxCycles =
-      Latency +
-      (ScaledCapacityBytes + ScaledDrainPerCycle - 1) / ScaledDrainPerCycle;
+      Latency + divideCeil(ScaledCapacityBytes, ScaledDrainPerCycle);
   // Buffer must accommodate both the time horizon (MaxCycles) and the worst-
   // case slot count: with multi-issue and small per-load footprints, up to
   // ScaledCapacityBytes entries can pile up before the byte cap blocks further
@@ -207,20 +228,8 @@ void CacheCapacityHazardRecognizer::waitLessThanInstr(unsigned InstrCount) {
   }
 }
 
-void CacheCapacityHazardRecognizer::issueBytes(unsigned Bytes, bool FillCache) {
-  if (Bytes == 0) {
-    return;
-  }
-  unsigned ScaledBytes = Bytes * BytesScaleFactor;
-  // Clamp to ScaledCapacityBytes so an instruction whose footprint exceeds the
-  // modeled cache cannot make the drain loop below spin forever. Real-world
-  // load groups larger than capacity will still drain the FIFO between issues.
-  if (ScaledBytes > ScaledCapacityBytes) {
-    LLVM_DEBUG(dbgs() << "L1Hazard: clamping issue footprint from " << Bytes
-                      << " to capacity ("
-                      << ScaledCapacityBytes / BytesScaleFactor << ") bytes\n");
-    ScaledBytes = ScaledCapacityBytes;
-  }
+void CacheCapacityHazardRecognizer::issueBytes(unsigned ScaledBytes,
+                                               bool FillCache) {
   while (ScaledUsedBytes + ScaledBytes > ScaledCapacityBytes) {
     AdvanceCycle();
   }
@@ -241,18 +250,8 @@ bool CacheCapacityHazardRecognizer::canWaitLessThanInstr(unsigned InstrCount,
   return RemInstrs <= InstrCount;
 }
 
-bool CacheCapacityHazardRecognizer::canIssueBytes(unsigned Bytes,
+bool CacheCapacityHazardRecognizer::canIssueBytes(unsigned ScaledBytes,
                                                   int Stalls) const {
-  // Scale incoming bytes to match the internal scaled representation.
-  unsigned ScaledBytes = Bytes * BytesScaleFactor;
-  // Clamp to ScaledCapacityBytes. Without this, an instruction whose footprint
-  // exceeds the cache would report a hazard that can never be resolved.
-  if (ScaledBytes > ScaledCapacityBytes) {
-    LLVM_DEBUG(dbgs() << "L1Hazard: clamping probe footprint from " << Bytes
-                      << " to capacity ("
-                      << ScaledCapacityBytes / BytesScaleFactor << ") bytes\n");
-    ScaledBytes = ScaledCapacityBytes;
-  }
   unsigned RemBytesScaled, RemInstrs;
   simulateAdvanceCycles(Stalls, RemBytesScaled, RemInstrs);
   return RemBytesScaled + ScaledBytes <= ScaledCapacityBytes;
@@ -266,8 +265,7 @@ CacheCapacityHazardRecognizer::getHazardType(MachineInstr *MI, int Stalls) {
     return !VMCNT || canWaitLessThanInstr(*VMCNT, Stalls) ? NoHazard
                                                           : NoopHazard;
   }
-  unsigned CacheBytes = getEffectiveCacheBytes(MI);
-  return canIssueBytes(CacheBytes, Stalls) ? NoHazard : NoopHazard;
+  return canIssueBytes(getScaledCacheBytes(MI), Stalls) ? NoHazard : NoopHazard;
 }
 
 ScheduleHazardRecognizer::HazardType
@@ -296,11 +294,7 @@ CacheCapacityHazardRecognizer::getHazardWaitStates(MachineInstr *MI) const {
     }
     return Wait;
   }
-  unsigned Bytes = getEffectiveCacheBytes(MI);
-  if (Bytes == 0)
-    return 0;
-  unsigned ScaledBytes =
-      std::min(Bytes * BytesScaleFactor, ScaledCapacityBytes);
+  unsigned ScaledBytes = getScaledCacheBytes(MI);
   if (ScaledUsedBytes + ScaledBytes <= ScaledCapacityBytes)
     return 0;
   unsigned SimHead = IssueHead, SimTail = IssueTail;
@@ -328,13 +322,13 @@ void CacheCapacityHazardRecognizer::EmitInstruction(MachineInstr *MI) {
       waitLessThanInstr(*VMCNT);
     return;
   }
-  unsigned Bytes = getEffectiveCacheBytes(MI);
-  if (Bytes == 0)
+  unsigned ScaledBytes = getScaledCacheBytes(MI);
+  if (ScaledBytes == 0)
     return;
   bool FillCache = FillOnFirstLoad && !HasIssuedLoad && MI->mayLoad();
   if (MI->mayLoad())
     HasIssuedLoad = true;
-  issueBytes(Bytes, FillCache);
+  issueBytes(ScaledBytes, FillCache);
 }
 
 void CacheCapacityHazardRecognizer::drainOneCycle(

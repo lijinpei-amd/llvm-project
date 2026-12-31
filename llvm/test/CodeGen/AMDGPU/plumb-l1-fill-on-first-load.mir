@@ -11,17 +11,34 @@
 # RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=1/2 \
 # RUN:   -debug-only=machine-scheduler -o /dev/null %s 2>&1 \
 # RUN:   | FileCheck %s --check-prefixes=FIRST,HALF
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=1/2 \
+# RUN:   -amdgpu-l1-min-bytes=2147483648 -debug-only=machine-scheduler -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=FIRST,CLAMP
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=4294967295 \
+# RUN:   -debug-only=machine-scheduler -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=FIRST,NOFILL
+# RUN: not llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=4294967295 -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=INVALID
+# RUN: not llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 -amdgpu-l1-speed=1/268435456 \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=INVALID
 
+# INVALID: scaled L1 capacity exceeds 1048576
 # FIRST: Scheduling SU(0) {{.*}}BUFFER_LOAD_DWORD_OFFEN
 # FIRST: Max MOps 1 at cycle 0{{$}}
 # FIRST: Scheduling SU(1) {{.*}}BUFFER_LOAD_DWORD_OFFEN
 # NOFILL: Max MOps 1 at cycle 1{{$}}
 # FULL: Max MOps 1 at cycle 4{{$}}
 # HALF: Max MOps 1 at cycle 8{{$}}
+# CLAMP: Max MOps 1 at cycle 32{{$}}
 # FIRST: Scheduling SU(2) {{.*}}BUFFER_LOAD_DWORD_OFFEN
 # NOFILL: Max MOps 1 at cycle 2{{$}}
 # FULL: Max MOps 1 at cycle 8{{$}}
 # HALF: Max MOps 1 at cycle 16{{$}}
+# CLAMP: Max MOps 1 at cycle 64{{$}}
 
 ---
 name: l1_fill_on_first_load
