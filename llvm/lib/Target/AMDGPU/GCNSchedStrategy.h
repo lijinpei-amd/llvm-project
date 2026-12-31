@@ -204,7 +204,8 @@ public:
   virtual void addPreIGLPMutations(ScheduleDAGMI &DAG) const {}
   virtual void addPostIGLPMutations(ScheduleDAGMI &DAG) const {}
 
-  virtual bool retryWithVGPRRelief() { return false; }
+  /// Discard per-region state and report whether to reschedule this region.
+  virtual bool onRegionRevert(bool ArchExcess) { return false; }
 
   virtual void planRegions(const MachineFunction &MF,
                            const MachineLoopInfo *MLI,
@@ -300,7 +301,7 @@ public:
                   unsigned NumRegionInstrs) override;
   void addPreIGLPMutations(ScheduleDAGMI &DAG) const override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
-  bool retryWithVGPRRelief() override;
+  bool onRegionRevert(bool ArchExcess) override;
   void schedNode(SUnit *SU, bool IsTopNode) override;
   void planRegions(const MachineFunction &MF, const MachineLoopInfo *MLI,
                    ArrayRef<GCNPlumbRegionPlanner::Region> Regions) override;
@@ -499,7 +500,7 @@ protected:
 
   // RP after scheduling the current region.
   GCNRegPressure PressureAfter;
-  bool RevertedForVGPRs = false;
+  bool RetryRegion = false;
 
   std::vector<std::unique_ptr<ScheduleDAGMutation>> SavedMutations;
 
@@ -525,7 +526,7 @@ public:
 
   // Check result of scheduling.
   void checkScheduling();
-  bool revertedForVGPRs() const { return RevertedForVGPRs; }
+  bool shouldRetryRegion() const { return RetryRegion; }
 
   // computes the given schedule virtual execution time in clocks
   ScheduleMetrics getScheduleMetrics(const std::vector<SUnit> &InputSchedule);

@@ -1805,12 +1805,13 @@ static bool shouldPreferPlumbVGPRRelief(ScheduleDAGMI &DAG,
   return Excess;
 }
 
-bool GCNPlumbSchedStrategy::retryWithVGPRRelief() {
-  if (!PlumbPreSchedPressureRelief || PreferVGPRRelief ||
+bool GCNPlumbSchedStrategy::onRegionRevert(bool ArchExcess) {
+  // Even a rejected final attempt may leave a wait between adjacent MIs.
+  LDSWaits.truncate(RegionWaitStart);
+  if (!ArchExcess || !PlumbPreSchedPressureRelief || PreferVGPRRelief ||
       !MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() || !usePlumbTCPFIFO())
     return false;
-  // Discard waits computed for the rejected instruction order.
-  LDSWaits.truncate(RegionWaitStart);
+
   RetryVGPRRelief = true;
   DEBUG_WITH_TYPE("plumb-pressure-relief",
                   dbgs() << MF->getName() << ":%bb."
@@ -2663,7 +2664,7 @@ void GCNScheduleDAGMILive::runSchedStages() {
       ScheduleDAGMILive::schedule();
       Stage->finalizeGCNRegion();
       exitRegion();
-      if (Stage->revertedForVGPRs() && S.retryWithVGPRRelief()) {
+      if (Stage->shouldRetryRegion()) {
         RegionsWithExcessRP.reset(RegionIdx);
         RegionsWithHighRP.reset(RegionIdx);
         continue;
@@ -3055,7 +3056,7 @@ void PreRARematStage::finalizeGCNRegion() {
 }
 
 void GCNSchedStage::checkScheduling() {
-  RevertedForVGPRs = false;
+  RetryRegion = false;
   // The maximum number of arch VGPR on non-unified register file, or the
   // maximum VGPR + AGPR in the unified register file case.
   unsigned MaxVGPRs = ST.getMaxNumVGPRs(MF);
@@ -3158,9 +3159,9 @@ void GCNSchedStage::checkScheduling() {
   // Revert if this region's schedule would cause a drop in occupancy or
   // spilling.
   if (shouldRevertScheduling(WavesAfter)) {
-    RevertedForVGPRs = ArchExcess;
     modifyRegionSchedule(RegionIdx, Unsched);
     std::tie(DAG.RegionBegin, DAG.RegionEnd) = DAG.Regions[RegionIdx];
+    RetryRegion = S.onRegionRevert(ArchExcess);
   } else {
     DAG.Pressure[RegionIdx] = PressureAfter;
   }

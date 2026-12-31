@@ -15,6 +15,26 @@
 # RUN:   -debug-only=plumb-pressure-relief,machine-scheduler %s -o /dev/null 2>&1 \
 # RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not='retry with VGPR relief'
 
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-lds-wait-slots -amdgpu-plumb-pre-sched-pressure-relief \
+# RUN:   -verify-machineinstrs -debug-only=plumb-pressure-relief,machine-scheduler \
+# RUN:   %s -o %t 2>&1 | FileCheck %s --check-prefix=ATTEMPTS
+# RUN: FileCheck %s --check-prefix=RESTORED < %t
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-lds-wait-slots -verify-machineinstrs %s -o - \
+# RUN:   | FileCheck %s --check-prefix=RESTORED
+
+# Both attempts plan a wait between instructions that stay adjacent on rollback.
+# ATTEMPTS-LABEL: still_over:%bb.1: waves/EU=
+# ATTEMPTS: PLUMBWAIT
+# ATTEMPTS: Reverting scheduling for region 1
+# ATTEMPTS: retry with VGPR relief
+# ATTEMPTS: PLUMBWAIT
+# ATTEMPTS: Reverting scheduling for region 1
+# RESTORED-LABEL: name: still_over
+# RESTORED: DS_READ_B32_gfx9
+# RESTORED-NEXT: S_NOP 4, implicit %read
+
 # OFF: Reverting scheduling for region 1
 # CHECK: retry:%bb.1: waves/EU=8 VGPR=32/32 {{.*}} relief=0
 # CHECK: Pressure after scheduling: VGPRs: 33
@@ -61,6 +81,8 @@ body: |
     %wide:vreg_1024 = IMPLICIT_DEF
     S_NOP 2, implicit %wide
     %n:vgpr_32 = V_MOV_B32_e32 42, implicit $exec
+    %read:vgpr_32 = DS_READ_B32_gfx9 %n, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    S_NOP 4, implicit %read
     S_NOP 3, implicit %n
     S_ENDPGM 0
 ...
