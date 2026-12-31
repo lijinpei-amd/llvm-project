@@ -1,0 +1,115 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief -verify-machineinstrs \
+# RUN:   -debug-only=plumb-pressure-relief,machine-scheduler %s -o /dev/null 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief -amdgpu-use-amdgpu-trackers=true -verify-machineinstrs \
+# RUN:   -debug-only=plumb-pressure-relief,machine-scheduler %s -o /dev/null 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -verify-machineinstrs -debug-only=plumb-pressure-relief,machine-scheduler %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not='VGPR relief:'
+# RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx942 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief -verify-machineinstrs \
+# RUN:   -debug-only=plumb-pressure-relief %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=DISABLED --allow-empty
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -misched=gcn-max-ilp \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief -verify-machineinstrs \
+# RUN:   -debug-only=plumb-pressure-relief %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=DISABLED --allow-empty
+
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief -amdgpu-plumb-relief-min-live-fixed-vgpr=224 \
+# RUN:   -debug-only=plumb-pressure-relief,machine-scheduler %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=FLOOR --implicit-check-not='VGPR relief:' --implicit-check-not='retry with VGPR relief'
+
+# FLOOR: ready_relief:%bb.1: {{.*}} relief=1
+# FLOOR: Scheduling SU(1) %wide:vreg_1024 = IMPLICIT_DEF
+# DISABLED-NOT: relief=
+
+# A 7–8 waves/EU range uses the budget for seven waves, not eight. Flexible
+# values count only toward the combined budget, and an exact fit does not
+# trigger relief. At eight waves, either fixed bank can exceed its own
+# 32-slot budget even when combined demand fits within 64 slots.
+
+--- |
+  define amdgpu_kernel void @flex_fits() #0 { ret void }
+  define amdgpu_kernel void @fixed_vgpr_excess() #1 { ret void }
+  define amdgpu_kernel void @fixed_agpr_excess() #1 { ret void }
+  define amdgpu_kernel void @combined_excess() #1 { ret void }
+  define amdgpu_kernel void @ready_relief() #1 { ret void }
+  attributes #0 = { "amdgpu-waves-per-eu"="7,8" }
+  attributes #1 = { "amdgpu-waves-per-eu"="8,8" }
+...
+
+# CHECK: flex_fits:%bb.0: waves/EU=7 VGPR=0/36 AGPR=0/36 combined=72/72 relief=0
+---
+name: flex_fits
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %x:av_1024_align2 = IMPLICIT_DEF
+    %y:av_1024_align2 = IMPLICIT_DEF
+    %z:av_256_align2 = IMPLICIT_DEF
+    S_NOP 0, implicit %x, implicit %y, implicit %z
+    S_ENDPGM 0
+...
+
+# CHECK: fixed_vgpr_excess:%bb.0: waves/EU=8 VGPR=33/32 AGPR=0/32 combined=33/64 relief=1
+---
+name: fixed_vgpr_excess
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %x:vreg_1024 = IMPLICIT_DEF
+    %y:vgpr_32 = V_MOV_B32_e32 0, implicit $exec
+    S_NOP 0, implicit %x, implicit %y
+    S_ENDPGM 0
+...
+
+# CHECK: fixed_agpr_excess:%bb.0: waves/EU=8 VGPR=0/32 AGPR=33/32 combined=33/64 relief=1
+---
+name: fixed_agpr_excess
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %x:areg_1024 = IMPLICIT_DEF
+    %y:agpr_32 = IMPLICIT_DEF
+    S_NOP 0, implicit %x, implicit %y
+    S_ENDPGM 0
+...
+
+# CHECK: combined_excess:%bb.0: waves/EU=8 VGPR=0/32 AGPR=0/32 combined=68/64 relief=1
+---
+name: combined_excess
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %x:av_1024_align2 = IMPLICIT_DEF
+    %y:av_1024_align2 = IMPLICIT_DEF
+    %z:av_128_align2 = IMPLICIT_DEF
+    S_NOP 0, implicit %x, implicit %y, implicit %z
+    S_ENDPGM 0
+...
+
+# In an over-budget region, consume the last use of %live before introducing
+# the wide value. With the heuristic off, the independent def comes first.
+# CHECK: ready_relief:%bb.1: waves/EU=8 VGPR=33/32 AGPR=0/32 combined=33/64 relief=1
+# CHECK: VGPR relief: SU(2) 1 vs SU(1) 0
+# CHECK: Scheduling SU(2) S_NOP 1, implicit %live
+# CHECK: Scheduling SU(1) %wide:vreg_1024 = IMPLICIT_DEF
+# OFF-LABEL: ready_relief:%bb.1
+# OFF: Scheduling SU(1) %wide:vreg_1024 = IMPLICIT_DEF
+# OFF: Scheduling SU(2) S_NOP 1, implicit %live
+---
+name: ready_relief
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %live:vgpr_32 = V_MOV_B32_e32 7, implicit $exec
+    S_BRANCH %bb.1
+  bb.1:
+    S_NOP 0
+    %wide:vreg_1024 = IMPLICIT_DEF
+    S_NOP 1, implicit %live
+    %n:vgpr_32 = V_MOV_B32_e32 42, implicit $exec
+    S_NOP 2, implicit %wide, implicit %n
+    S_ENDPGM 0
+...

@@ -1,0 +1,33 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   %s -o - | FileCheck %s --check-prefix=REVERT
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
+# RUN:   %s -o %t.off
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief \
+# RUN:   -amdgpu-plumb-relief-min-live-fixed-vgpr=224 %s -o %t.on
+# RUN: diff %t.off %t.on
+
+# REVERT: bb.1:
+# REVERT-NEXT: S_NOP 0
+# REVERT-NEXT: %wide:vreg_1024 = IMPLICIT_DEF
+
+--- |
+  define amdgpu_kernel void @pressure_rollback() #0 { ret void }
+  attributes #0 = { "amdgpu-waves-per-eu"="8,8" }
+...
+---
+name: pressure_rollback
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %live:vgpr_32 = V_MOV_B32_e32 7, implicit $exec
+    S_BRANCH %bb.1
+  bb.1:
+    S_NOP 0
+    %wide:vreg_1024 = IMPLICIT_DEF
+    S_NOP 1, implicit %live
+    %n:vgpr_32 = V_MOV_B32_e32 42, implicit $exec
+    S_NOP 2, implicit %wide, implicit %n
+    S_ENDPGM 0
+...

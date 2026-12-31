@@ -203,6 +203,8 @@ public:
 
   virtual void addPostIGLPMutations(ScheduleDAGMI &DAG) const {}
 
+  virtual bool retryWithVGPRRelief() { return false; }
+
   virtual void finalizeSchedule(LiveIntervals &LIS) {}
 
   unsigned getTargetOccupancy() { return TargetOccupancy; }
@@ -263,6 +265,10 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   bool PreferReadyMFMA = false;
   bool FillLDSGaps = false;
   unsigned DSReadIssueCycles = 1;
+  bool PreferVGPRRelief = false;
+  bool RetryVGPRRelief = false;
+  size_t RegionWaitStart = 0;
+  unsigned VGPRReliefFloor = 0;
   SmallVector<unsigned> LGKMCycles;
   DenseMap<const SUnit *, unsigned> ReadIndex;
   SmallVector<LDSWaitSlot> WaitSlots;
@@ -287,6 +293,7 @@ public:
                   MachineBasicBlock::iterator End,
                   unsigned NumRegionInstrs) override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
+  bool retryWithVGPRRelief() override;
   void schedNode(SUnit *SU, bool IsTopNode) override;
   void finalizeSchedule(LiveIntervals &LIS) override;
 };
@@ -484,6 +491,7 @@ protected:
 
   // RP after scheduling the current region.
   GCNRegPressure PressureAfter;
+  bool RevertedForVGPRs = false;
 
   std::vector<std::unique_ptr<ScheduleDAGMutation>> SavedMutations;
 
@@ -509,6 +517,7 @@ public:
 
   // Check result of scheduling.
   void checkScheduling();
+  bool revertedForVGPRs() const { return RevertedForVGPRs; }
 
   // computes the given schedule virtual execution time in clocks
   ScheduleMetrics getScheduleMetrics(const std::vector<SUnit> &InputSchedule);

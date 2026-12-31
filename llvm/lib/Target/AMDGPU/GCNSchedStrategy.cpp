@@ -1045,6 +1045,15 @@ static cl::opt<unsigned> PlumbLDSReadSlack(
     cl::desc("Keep gfx950 LDS reads inside MFMA issue windows in Plumb while "
              "the first dependent MFMA is at least this many MFMAs away"));
 
+static cl::opt<bool> PlumbPreSchedPressureRelief(
+    "amdgpu-plumb-pre-sched-pressure-relief", cl::Hidden, cl::init(false),
+    cl::desc("Prefer VGPR relief for over-budget gfx950 Plumb regions and "
+             "retry FIFO schedules rejected for excess VGPR pressure"));
+
+static cl::opt<unsigned> PlumbReliefMinLiveFixedVGPR(
+    "amdgpu-plumb-relief-min-live-fixed-vgpr", cl::Hidden, cl::init(0),
+    cl::desc("Minimum live fixed VGPR pressure for first-pass Plumb relief"));
+
 using PlumbModel::ClocksPerSchedCycle;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
 
@@ -1624,12 +1633,82 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
   RetryStalledTopPick = true;
 }
 
+static bool shouldPreferPlumbVGPRRelief(ScheduleDAGMI &DAG,
+                                       unsigned ArchBank, unsigned AccBank) {
+  const auto &ST = DAG.MF.getSubtarget<GCNSubtarget>();
+  const auto &MFI = *DAG.MF.getInfo<SIMachineFunctionInfo>();
+  const unsigned Waves = MFI.getWavesPerEU().first;
+  const unsigned TotalBudget =
+      ST.getMaxNumVGPRs(Waves, MFI.getDynamicVGPRBlockSize());
+  const unsigned ArchBudget = std::min(ArchBank, TotalBudget);
+  const unsigned AccBudget = std::min(AccBank, TotalBudget);
+
+  auto Begin = DAG.begin(), End = DAG.end();
+  unsigned ArchPeak = 0, AccPeak = 0, TotalPeak = 0;
+  auto Record = [&](const GCNRegPressure &RP) {
+    // Track the fixed banks and the combined allocation independently.
+    // Flexible AVGPR lanes count only toward the combined budget.
+    ArchPeak = std::max(ArchPeak, RP.getNumRegs(GCNRegPressure::VGPR));
+    AccPeak = std::max(AccPeak, RP.getNumRegs(GCNRegPressure::AGPR));
+    auto [V, A] = RP.getBankedVGPRNum(ArchBank, AccBank);
+    TotalPeak =
+        std::max(TotalPeak, GCNRegPressure::getBankedUnifiedVGPRNum(V, A));
+  };
+  GCNUpwardRPTracker RPT(*DAG.getLIS());
+  RPT.reset(*skipDebugInstructionsBackward(std::prev(End), Begin));
+  Record(RPT.getPressure());
+  RPT.setPressureCallback(Record);
+  for (auto I = End; I != Begin;)
+    RPT.recede(*--I);
+
+  bool Excess =
+      ArchPeak > ArchBudget || AccPeak > AccBudget || TotalPeak > TotalBudget;
+  DEBUG_WITH_TYPE("plumb-pressure-relief", {
+    dbgs() << DAG.MF.getName() << ":%bb." << Begin->getParent()->getNumber()
+           << ": waves/EU=" << Waves << " VGPR=" << ArchPeak << '/'
+           << ArchBudget << " AGPR=" << AccPeak << '/' << AccBudget
+           << " combined=" << TotalPeak << '/' << TotalBudget
+           << " relief=" << Excess << '\n';
+  });
+  return Excess;
+}
+
+bool GCNPlumbSchedStrategy::retryWithVGPRRelief() {
+  if (!PlumbPreSchedPressureRelief || PreferVGPRRelief ||
+      !MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() || !usePlumbTCPFIFO())
+    return false;
+  // Discard waits computed for the rejected instruction order.
+  LDSWaits.truncate(RegionWaitStart);
+  RetryVGPRRelief = true;
+  DEBUG_WITH_TYPE("plumb-pressure-relief",
+                  dbgs() << MF->getName() << ":%bb."
+                         << DAG->begin()->getParent()->getNumber()
+                         << ": retry with VGPR relief\n");
+  return true;
+}
+
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
   DSReadIssueCycles = getPlumbDSIssueCycles();
   PreferReadyMFMA = PlumbLoopReady;
   FillLDSGaps = PlumbLDSSALUFiller;
+  RegionWaitStart = LDSWaits.size();
+  const bool Retry = std::exchange(RetryVGPRRelief, false);
+  PreferVGPRRelief =
+      Retry ||
+      (PlumbPreSchedPressureRelief && ST.hasGFX950Insts() && DAG->getLIS() &&
+       DAG->begin() != DAG->end() &&
+       shouldPreferPlumbVGPRRelief(*DAG, ArchVGPRBankLimit, AGPRBankLimit));
+  // A rejected schedule needs relief before live pressure reaches the floor.
+  VGPRReliefFloor =
+      PreferVGPRRelief && !Retry ? PlumbReliefMinLiveFixedVGPR : 0;
+  // The floor needs the bank-aware tracker even when the generic tracker
+  // provides the normal candidate pressure deltas.
+  if (VGPRReliefFloor && !useGCNTrackers()) {
+    auto First = skipDebugInstructionsForward(DAG->begin(), DAG->end());
+    DownwardTracker.reset(DAG->MRI, getLiveRegsBefore(*First, *DAG->getLIS()));
+  }
   CoExecHazard = nullptr;
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
     auto Recognizer = std::make_unique<GCNHazardRecognizer>(
@@ -1833,6 +1912,8 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
     advanceToPlumbBufferSlot(SU);
   if (PlaceLDSWaits)
     placeLDSWait(SU);
+  if (VGPRReliefFloor && IsTopNode && !useGCNTrackers())
+    DownwardTracker.advance(*SU->getInstr());
   GCNSchedStrategy::schedNode(SU, IsTopNode);
   const MachineInstr &MI = *SU->getInstr();
   if (DSReadIssueCycles > 1 && IsTopNode && isDSRead(MI) &&
@@ -1920,6 +2001,39 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
     if (tryLess(Zone->getLatencyStallCycles(TryCand.SU),
                 Zone->getLatencyStallCycles(Cand.SU), TryCand, Cand, Stall))
       return TryCand.Reason != NoCand;
+
+    if (PreferVGPRRelief && Zone->isTop() && DAG->isTrackingPressure() &&
+        (!VGPRReliefFloor ||
+         DownwardTracker.getPressure().getNumRegs(GCNRegPressure::VGPR) >=
+             VGPRReliefFloor)) {
+      const auto &Tracker = DAG->getTopRPTracker();
+      const auto *SRI = static_cast<const SIRegisterInfo *>(TRI);
+      auto Relief = [&](SUnit *SU) -> unsigned {
+        if (SU->TopReadyCycle > Zone->getCurrCycle())
+          return 0;
+        unsigned Before, After;
+        if (useGCNTrackers()) {
+          Before = DownwardTracker.getPressure().getNumRegs(GCNRegPressure::VGPR);
+          After = getGCNTrackerPressure(true, SU, SRI)
+                      .getNumRegs(GCNRegPressure::VGPR);
+        } else {
+          constexpr unsigned Set = AMDGPU::RegisterPressureSets::VGPR_32;
+          Before = Tracker.getRegSetPressureAtPos()[Set];
+          std::vector<unsigned> Pressure, Peak;
+          getRegisterPressures(true, Tracker, SU, Pressure, Peak);
+          After = Pressure[Set];
+        }
+        return Before > After ? Before - After : 0;
+      };
+      const unsigned TryRelief = Relief(TryCand.SU), CandRelief = Relief(Cand.SU);
+      if (tryGreater(TryRelief, CandRelief, TryCand, Cand, RegExcess)) {
+        DEBUG_WITH_TYPE("plumb-pressure-relief",
+                        dbgs() << "VGPR relief: SU(" << TryCand.SU->NodeNum
+                               << ") " << TryRelief << " vs SU("
+                               << Cand.SU->NodeNum << ") " << CandRelief << '\n');
+        return TryCand.Reason != NoCand;
+      }
+    }
 
     if (LDSReadHazard && LDSReadHazard->prefersRead() &&
         tryGreater(isDSRead(*TryCand.SU->getInstr()),
@@ -2370,9 +2484,9 @@ void GCNScheduleDAGMILive::runSchedStages() {
     if (!Stage->initGCNSchedStage())
       continue;
 
-    for (auto Region : Regions) {
-      RegionBegin = Region.first;
-      RegionEnd = Region.second;
+    while (Stage->getRegionIdx() < Regions.size()) {
+      unsigned RegionIdx = Stage->getRegionIdx();
+      std::tie(RegionBegin, RegionEnd) = Regions[RegionIdx];
       // Setup for scheduling the region and check whether it should be skipped.
       if (!Stage->initGCNRegion()) {
         Stage->advanceRegion();
@@ -2381,7 +2495,6 @@ void GCNScheduleDAGMILive::runSchedStages() {
       }
 
       if (S.useGCNTrackers()) {
-        const unsigned RegionIdx = Stage->getRegionIdx();
         S.getDownwardTracker().reset(MRI, LiveIns[RegionIdx]);
         S.getUpwardTracker().reset(
             MRI, RegionLiveOuts.getLiveRegsForRegionIdx(RegionIdx));
@@ -2389,8 +2502,13 @@ void GCNScheduleDAGMILive::runSchedStages() {
 
       ScheduleDAGMILive::schedule();
       Stage->finalizeGCNRegion();
-      Stage->advanceRegion();
       exitRegion();
+      if (Stage->revertedForVGPRs() && S.retryWithVGPRRelief()) {
+        RegionsWithExcessRP.reset(RegionIdx);
+        RegionsWithHighRP.reset(RegionIdx);
+        continue;
+      }
+      Stage->advanceRegion();
     }
 
     Stage->finalizeGCNSchedStage();
@@ -2777,6 +2895,7 @@ void PreRARematStage::finalizeGCNRegion() {
 }
 
 void GCNSchedStage::checkScheduling() {
+  RevertedForVGPRs = false;
   // The maximum number of arch VGPR on non-unified register file, or the
   // maximum VGPR + AGPR in the unified register file case.
   unsigned MaxVGPRs = ST.getMaxNumVGPRs(MF);
@@ -2861,16 +2980,16 @@ void GCNSchedStage::checkScheduling() {
   }
   unsigned MaxSGPRs = ST.getMaxNumSGPRs(MF);
 
-  bool BankExcess = AVGPRBanking
-                        ? BankedArchVGPRPeak > ArchVGPRBankLimit ||
-                              BankedAGPRPeak > AGPRBankLimit
-                        : PressureAfter.getArchVGPRNum() > MaxArchVGPRs ||
-                              PressureAfter.getAGPRNum() > MaxArchVGPRs;
+  bool ArchExcess = AVGPRBanking
+                        ? BankedArchVGPRPeak > ArchVGPRBankLimit
+                        : PressureAfter.getArchVGPRNum() > MaxArchVGPRs;
+  bool AccExcess = AVGPRBanking ? BankedAGPRPeak > AGPRBankLimit
+                                : PressureAfter.getAGPRNum() > MaxArchVGPRs;
 
   unsigned VGPRNum = AVGPRBanking && UnifiedVGPRFile
                          ? BankedUnifiedPeak
                          : PressureAfter.getVGPRNum(UnifiedVGPRFile);
-  if (VGPRNum > MaxVGPRs || BankExcess ||
+  if (VGPRNum > MaxVGPRs || ArchExcess || AccExcess ||
       PressureAfter.getSGPRNum() > MaxSGPRs) {
     DAG.RegionsWithHighRP[RegionIdx] = true;
     DAG.RegionsWithExcessRP[RegionIdx] = true;
@@ -2879,6 +2998,7 @@ void GCNSchedStage::checkScheduling() {
   // Revert if this region's schedule would cause a drop in occupancy or
   // spilling.
   if (shouldRevertScheduling(WavesAfter)) {
+    RevertedForVGPRs = ArchExcess;
     modifyRegionSchedule(RegionIdx, Unsched);
     std::tie(DAG.RegionBegin, DAG.RegionEnd) = DAG.Regions[RegionIdx];
   } else {
@@ -3095,10 +3215,7 @@ bool PreRARematStage::shouldRevertScheduling(unsigned WavesAfter) {
 }
 
 bool ILPInitialScheduleStage::shouldRevertScheduling(unsigned WavesAfter) {
-  if (shouldRevertInitialSchedule(WavesAfter))
-    return true;
-
-  return false;
+  return shouldRevertInitialSchedule(WavesAfter);
 }
 
 bool MemoryClauseInitialScheduleStage::shouldRevertScheduling(
