@@ -51,14 +51,15 @@ define amdgpu_kernel void @main(i1 %arg, ptr %ptr, ptr addrspace(1) %ptr1, ptr a
 ; GFX950-NEXT:  .LBB0_1: ; %bb4
 ; GFX950-NEXT:    ; =>This Inner Loop Header: Depth=1
 ; GFX950-NEXT:    s_lshl_b64 s[2:3], s[0:1], 3
-; GFX950-NEXT:    s_add_u32 s2, s38, s2
 ; GFX950-NEXT:    s_waitcnt vmcnt(0) lgkmcnt(0)
 ; GFX950-NEXT:    v_lshl_add_u64 v[18:19], v[40:41], 3, s[38:39]
+; GFX950-NEXT:    s_add_u32 s2, s38, s2
 ; GFX950-NEXT:    s_addc_u32 s3, s39, s3
 ; GFX950-NEXT:    global_load_dwordx4 v[18:21], v[18:19], off
-; GFX950-NEXT:    s_waitcnt vmcnt(1)
-; GFX950-NEXT:    v_or_b32_e32 v26, v42, v4
+; GFX950-NEXT:    s_nop 0
 ; GFX950-NEXT:    global_load_dwordx4 v[22:25], v41, s[2:3]
+; GFX950-NEXT:    s_waitcnt vmcnt(2)
+; GFX950-NEXT:    v_or_b32_e32 v26, v42, v4
 ; GFX950-NEXT:    v_or_b32_e32 v27, v43, v5
 ; GFX950-NEXT:    v_or_b32_e32 v28, v44, v6
 ; GFX950-NEXT:    v_or_b32_e32 v29, v45, v7
@@ -66,15 +67,14 @@ define amdgpu_kernel void @main(i1 %arg, ptr %ptr, ptr addrspace(1) %ptr1, ptr a
 ; GFX950-NEXT:    v_or_b32_e32 v12, v2, v12
 ; GFX950-NEXT:    v_or_b32_e32 v11, v1, v11
 ; GFX950-NEXT:    v_or_b32_e32 v10, v0, v10
+; GFX950-NEXT:    s_or_b32 s0, s0, 1
 ; GFX950-NEXT:    v_mov_b32_e32 v42, 0
 ; GFX950-NEXT:    v_mov_b32_e32 v43, 0
 ; GFX950-NEXT:    v_mov_b32_e32 v44, 0
 ; GFX950-NEXT:    v_mov_b32_e32 v45, 0
-; GFX950-NEXT:    s_or_b32 s0, s0, 1
 ; GFX950-NEXT:    s_mov_b64 vcc, s[34:35]
 ; GFX950-NEXT:    s_waitcnt vmcnt(1)
 ; GFX950-NEXT:    v_or_b32_e32 v17, v21, v17
-; GFX950-NEXT:    v_or_b32_e32 v16, v20, v16
 ; GFX950-NEXT:    s_waitcnt vmcnt(0)
 ; GFX950-NEXT:    v_or_b32_e32 v25, v25, v29
 ; GFX950-NEXT:    v_or_b32_e32 v24, v24, v28
@@ -82,6 +82,7 @@ define amdgpu_kernel void @main(i1 %arg, ptr %ptr, ptr addrspace(1) %ptr1, ptr a
 ; GFX950-NEXT:    v_or_b32_e32 v22, v22, v26
 ; GFX950-NEXT:    scratch_store_dwordx4 off, v[22:25], s33
 ; GFX950-NEXT:    flat_load_dword v40, v[8:9]
+; GFX950-NEXT:    v_or_b32_e32 v16, v20, v16
 ; GFX950-NEXT:    v_or_b32_e32 v15, v19, v15
 ; GFX950-NEXT:    v_or_b32_e32 v13, v18, v13
 ; GFX950-NEXT:    s_cbranch_vccz .LBB0_1
