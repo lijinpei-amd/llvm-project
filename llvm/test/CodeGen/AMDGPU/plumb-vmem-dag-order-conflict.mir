@@ -1,22 +1,14 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=scoped-noalias-aa,machine-scheduler \
-# RUN:   -misched=gcn-plumb -amdgpu-l1-hazard=false -amdgpu-plumb-lds-dma-dag-spacing \
-# RUN:   -amdgpu-plumb-vmem-dag-pacing -amdgpu-plumb-vmem-dag-exit=177 \
-# RUN:   -misched-print-dags -debug-only=plumb-vmem-dag -verify-machineinstrs -o /dev/null %s 2>&1 \
-# RUN:   | FileCheck %s --implicit-check-not='PLUMBVMEM edge' --implicit-check-not='Latency=177 Artificial'
-# RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=scoped-noalias-aa,machine-scheduler \
-# RUN:   -misched=gcn-plumb -amdgpu-plumb-vmem-tcp-fifo \
-# RUN:   -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=TCP
+# RUN:   -misched=gcn-plumb -amdgpu-plumb-vmem-dag-exit=177 -misched-print-dags \
+# RUN:   -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 | FileCheck %s --implicit-check-not='Latency=177 Artificial'
 
 # IGLP reverses the two DMA copies and leaves the independent middle global
 # load alone. The input-order chain would conflict across two new edges.
-# CHECK: PLUMBVMEM skip: DAG conflicts with input order
-# CHECK: SU(1): {{.*}}BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC
-# CHECK: SU(3): Ord  Latency=0 Artificial
-# TCP: TCPFIFO DAG conflicts with input order; pace selected order
-# TCP-NEXT: TCPFIFO bb.0 SU(3) bytes=256 issue=0 entry=0 return=264
-# TCP-NEXT: TCPFIFO bb.0 SU(1) bytes=256 issue=2 entry=4 return=268
-# TCP-NEXT: TCPFIFO bb.0 SU(2) bytes=256 issue=3 entry=8 return=272
+# CHECK: TCPFIFO DAG conflicts with input order; pace selected order
+# CHECK: TCPFIFO bb.0 SU(3) bytes=256 issue=0 entry=0 return=264
+# CHECK-NEXT: TCPFIFO bb.0 SU(1) bytes=256 issue=2 entry=4 return=268
+# CHECK-NEXT: TCPFIFO bb.0 SU(2) bytes=256 issue=3 entry=8 return=272
 
 --- |
   define amdgpu_kernel void @iglp(ptr addrspace(8) noalias %in0,

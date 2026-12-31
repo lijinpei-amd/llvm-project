@@ -18,7 +18,6 @@
 #include "llvm/CodeGen/ScheduleHazardRecognizer.h"
 #include "llvm/TargetParser/AMDGPUTargetParser.h"
 
-#include <array>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -48,13 +47,6 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
   bool FillOnFirstLoad;
   bool HasIssuedLoad = false;
   unsigned CurrentCycle = 0;
-  unsigned SchedulerCycle = 0;
-  unsigned LdsDmaSpacing = 0;
-  unsigned LdsDmaLoadsPerGroup = 0;
-  std::array<unsigned, 2> LdsDmaGroupGaps{};
-  unsigned LdsDmaLoadsInGroup = 0;
-  unsigned LdsDmaGroupGapIdx = 0;
-  unsigned NextLdsDmaCycle = 0;
   struct IssueEntry {
     unsigned ScaledBytes;
     unsigned Cycle;
@@ -98,12 +90,7 @@ class CacheCapacityHazardRecognizer : public ScheduleHazardRecognizer {
 
   void waitLessThanInstr(unsigned InstrCount);
 
-  void advanceCacheCycle();
-
   unsigned getEffectiveCacheBytes(const MachineInstr *MI) const;
-
-  unsigned getLdsDmaSpacingWait(const MachineInstr &MI) const;
-  unsigned getCapacityWaitStates(MachineInstr *MI) const;
 
   HazardType getHazardType(MachineInstr *MI, int Stalls);
 
@@ -113,9 +100,6 @@ public:
                                 unsigned MinBytes = 0,
                                 unsigned LdsDmaMinBytes = 12,
                                 bool FillOnFirstLoad = true);
-
-  void setLdsDmaCadence(unsigned Spacing, unsigned LoadsPerGroup,
-                        std::array<unsigned, 2> GroupGaps);
 
   void Reset() override;
 

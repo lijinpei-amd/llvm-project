@@ -3,7 +3,6 @@
 # RUN:   -amdgpu-l1-hazard -amdgpu-l1-bytes=16 \
 # RUN:   -debug-only=gcn-hazard-recognizer,gcn-hazard-recognizer-verbose -filetype=null %s 2>&1 | FileCheck %s
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb \
-# RUN:   -amdgpu-plumb-lds-dma-dag-spacing \
 # RUN:   -debug-only=gcn-hazard-recognizer,gcn-hazard-recognizer-verbose -filetype=null %s 2>&1 | FileCheck %s
 
 # CHECK:      WMMA window started: {{.*}}(window=8)
