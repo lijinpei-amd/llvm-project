@@ -113,6 +113,8 @@ public:
   void RecedeCycle() override;
 };
 
+bool isCacheCapacityHazardEnabled();
+
 CacheCapacityHazardRecognizer *addCacheCapacityHazardRecognizer(
     std::unique_ptr<ScheduleHazardRecognizer> &HazardRec,
     const GCNSubtarget &ST);

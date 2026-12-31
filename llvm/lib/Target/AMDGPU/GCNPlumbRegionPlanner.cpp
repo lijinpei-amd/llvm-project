@@ -9,6 +9,7 @@
 #include "GCNPlumbRegionPlanner.h"
 #include "GCNSubtarget.h"
 #include "SIInstrInfo.h"
+#include "llvm/Support/AMDGPUAsyncStages.h"
 
 using namespace llvm;
 using namespace llvm::PlumbModel;
@@ -45,4 +46,19 @@ unsigned PlumbModel::getVALUIssueClocks(const MachineInstr &MI,
       Opcode.starts_with("V_MUL_LO_U32") || Opcode.starts_with("V_MAD_U64"))
     return 8;
   return ClocksPerSchedCycle;
+}
+
+bool PlumbModel::isCopyStage(const MachineInstr &MI, unsigned Opcode) {
+  assert(Opcode == AMDGPU::ASYNCMARK || Opcode == AMDGPU::WAIT_ASYNCMARK);
+  if (MI.getOpcode() != Opcode)
+    return false;
+  unsigned Idx = Opcode == AMDGPU::WAIT_ASYNCMARK ? 1 : 0;
+  auto Mask = AMDGPU::asyncStagesFromMaskOperand(MI.getOperand(Idx).getImm());
+  return (Mask & AMDGPU::AsyncStages::BUFFER_GLOBAL_LOAD) !=
+         AMDGPU::AsyncStages::NONE;
+}
+
+bool PlumbModel::isAsyncCopy(const MachineInstr &MI, const SIInstrInfo &TII) {
+  return SIInstrInfo::mayWriteLDSThroughDMA(MI) &&
+         TII.getAsyncStage(MI) == AMDGPU::AsyncStages::BUFFER_GLOBAL_LOAD;
 }

@@ -38,6 +38,7 @@
 #include "llvm/CodeGen/CalcSpillWeights.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
+#include "llvm/CodeGen/MachineMemOperand.h"
 #include "llvm/CodeGen/MachineOperand.h"
 #include "llvm/CodeGen/MultiHazardRecognizer.h"
 #include "llvm/CodeGen/RegisterPressure.h"
@@ -940,9 +941,60 @@ bool GCNMaxILPSchedStrategy::tryCandidate(SchedCandidate &Cand,
 
 namespace {
 
+static cl::opt<bool> PlumbVMEMTcpFIFO(
+    "amdgpu-plumb-vmem-tcp-fifo", cl::Hidden, cl::init(true),
+    cl::desc("Model a gfx950 Plumb VMEM entry FIFO and independent returns"));
+
+static bool usePlumbTCPFIFO() {
+  if (PlumbVMEMTcpFIFO.getNumOccurrences())
+    return PlumbVMEMTcpFIFO;
+  return !AMDGPU::isCacheCapacityHazardEnabled();
+}
+
+static cl::opt<bool> PlumbVMEMTcpFIFOHeights(
+    "amdgpu-plumb-vmem-tcp-fifo-heights", cl::Hidden, cl::init(false),
+    cl::desc("Include VMEM entry spacing and capacity in FIFO DAG heights"));
+
+static cl::opt<bool> PlumbVMEMLoopHeights(
+    "amdgpu-plumb-vmem-tcp-fifo-loop-heights", cl::Hidden, cl::init(true),
+    cl::desc("Allow FIFO height boosting in single-region self-loops"));
+
+static cl::opt<bool> PlumbReserveDMAEntry(
+    "amdgpu-plumb-reserve-dma-entry", cl::Hidden, cl::init(false),
+    cl::desc(
+        "Reserve independent reads and zero initialization for loop entry"));
+
+static cl::opt<unsigned> PlumbLoadMFMALatency(
+    "amdgpu-plumb-buffer-mfma-latency", cl::Hidden, cl::init(0),
+    cl::desc("Minimum buffer load to MFMA latency in self-loops"));
+
 static cl::opt<bool>
     PlumbLoopReady("amdgpu-plumb-loop-ready", cl::Hidden, cl::init(false),
                    cl::desc("Prefer ready MFMAs in self-loops"));
+
+static cl::opt<unsigned>
+    PlumbVMEMCapacity("amdgpu-plumb-vmem-dag-capacity", cl::Hidden,
+                      cl::init(8192),
+                      cl::desc("Modeled VMEM capacity in bytes per wave"));
+
+static cl::opt<unsigned> PlumbVMEMDrain(
+    "amdgpu-plumb-vmem-dag-drain", cl::Hidden, cl::init(64),
+    cl::desc("Modeled L1 entry throughput in bytes per wave per scheduler "
+             "cycle"));
+
+static cl::opt<unsigned>
+    PlumbVMEMQueue("amdgpu-plumb-vmem-dag-queue", cl::Hidden, cl::init(2),
+                   cl::desc("Maximum loads queued before L1 entry"));
+
+static cl::opt<unsigned> PlumbVMEMReturn(
+    "amdgpu-plumb-vmem-dag-return", cl::Hidden, cl::init(264),
+    cl::desc("Modeled entry to return latency in scheduler cycles "
+             "(empirical gfx950 default 264)"));
+
+static cl::opt<unsigned> PlumbVMEMCGReturn(
+    "amdgpu-plumb-vmem-dag-cg-return", cl::Hidden, cl::init(0),
+    cl::desc("Override the modeled VMEM return latency for gfx950 SC0 loads "
+             "in scheduler cycles"));
 
 static cl::opt<bool> PlumbBufferFirstVMEMSlot(
     "amdgpu-plumb-buffer-first-vmem-slot", cl::Hidden, cl::init(false),
@@ -1002,6 +1054,339 @@ static bool isPlumbSALU(const MachineInstr &MI) {
   return MI.getOpcode() != AMDGPU::ATOMIC_FENCE &&
          MI.getOpcode() != AMDGPU::ASYNCMARK && SIInstrInfo::isHWSALU(MI);
 }
+
+static uint64_t getPlumbVMEMSlots() {
+  return uint64_t(PlumbVMEMCapacity / 1024) + PlumbVMEMQueue;
+}
+
+static unsigned getPlumbVMEMLoadFootprint(const MachineInstr &MI,
+                                          const SIInstrInfo &TII) {
+  if (!MI.mayLoad() || SIInstrInfo::isAtomic(MI) ||
+      !(SIInstrInfo::isMUBUF(MI) || SIInstrInfo::isFLATGlobal(MI)))
+    return 0;
+
+  uint64_t Bytes = 0;
+  for (const MachineMemOperand *MMO : MI.memoperands()) {
+    if (MMO->isAtomic())
+      return 0;
+    unsigned AS = MMO->getAddrSpace();
+    if (!MMO->isLoad() ||
+        (AS != AMDGPUAS::FLAT_ADDRESS && AS != AMDGPUAS::GLOBAL_ADDRESS &&
+         AS != AMDGPUAS::BUFFER_RESOURCE))
+      continue;
+    auto Size = MMO->getSize();
+    if (Size.hasValue() && Size.isPrecise() && !Size.isScalable())
+      Bytes += Size.getValue().getFixedValue();
+  }
+  if (!Bytes) {
+    StringRef Op = TII.getName(MI.getOpcode());
+    Bytes = Op.contains("DWORDX4")   ? 16
+            : Op.contains("DWORDX3") ? 12
+            : Op.contains("DWORDX2") ? 8
+                                     : 4;
+  }
+  constexpr unsigned LanesPerWave = 64;
+  if (Bytes > PlumbVMEMCapacity / LanesPerWave)
+    report_fatal_error("Plumb VMEM capacity is smaller than a load");
+  return Bytes * LanesPerWave;
+}
+
+static unsigned getPlumbVMEMReturn(const MachineInstr &MI,
+                                   const SIInstrInfo &TII) {
+  if (PlumbVMEMCGReturn.getNumOccurrences()) {
+    const MachineOperand *CPol = TII.getNamedOperand(MI, AMDGPU::OpName::cpol);
+    if (CPol && (CPol->getImm() & AMDGPU::CPol::SC0))
+      return PlumbVMEMCGReturn;
+  }
+  return PlumbVMEMReturn;
+}
+
+class PlumbVMEMTcpHazardRecognizer final : public ScheduleHazardRecognizer {
+  const SIInstrInfo &TII;
+  struct Load {
+    unsigned Entry, Return, Bytes;
+  };
+  SmallVector<Load, 10> Outstanding;
+  unsigned Cycle = 0, NextEntry = 0;
+
+  bool canIssue(unsigned At) const {
+    unsigned Queued = 0, InFlight = 0;
+    for (const Load &L : Outstanding) {
+      Queued += L.Entry > At;
+      InFlight += L.Return > At;
+    }
+    return Queued < PlumbVMEMQueue && InFlight < getPlumbVMEMSlots();
+  }
+
+public:
+  explicit PlumbVMEMTcpHazardRecognizer(const SIInstrInfo &TII) : TII(TII) {
+    MaxLookAhead = 1;
+  }
+
+  HazardType getHazardType(SUnit *SU, int Stalls) override {
+    assert(Stalls >= 0 && "Plumb schedules top down");
+    return getPlumbVMEMLoadFootprint(*SU->getInstr(), TII) &&
+                   !canIssue(Cycle + Stalls)
+               ? Hazard
+               : NoHazard;
+  }
+
+  void EmitInstruction(SUnit *SU) override {
+    const MachineInstr &MI = *SU->getInstr();
+    unsigned Bytes = getPlumbVMEMLoadFootprint(MI, TII);
+    if (!Bytes)
+      return;
+    assert(canIssue(Cycle) && "VMEM FIFO overbooked");
+    llvm::erase_if(Outstanding,
+                   [&](const Load &L) { return L.Return <= Cycle; });
+    unsigned Entry = std::max(Cycle, NextEntry);
+    for (;;) {
+      uint64_t Used = Bytes;
+      unsigned EarliestReturn = std::numeric_limits<unsigned>::max();
+      for (const Load &L : Outstanding)
+        if (L.Return > Entry) {
+          Used += L.Bytes;
+          EarliestReturn = std::min(EarliestReturn, L.Return);
+        }
+      if (Used <= PlumbVMEMCapacity)
+        break;
+      Entry = EarliestReturn;
+    }
+    unsigned Return = Entry + getPlumbVMEMReturn(MI, TII);
+    Outstanding.push_back({Entry, Return, Bytes});
+    NextEntry = Entry + divideCeil(Bytes, PlumbVMEMDrain.getValue());
+    DEBUG_WITH_TYPE("plumb-vmem-tcp-fifo",
+                    dbgs() << "TCPFIFO bb." << MI.getParent()->getNumber()
+                           << ' ' << *SU << " bytes=" << Bytes
+                           << " issue=" << Cycle << " entry=" << Entry
+                           << " return=" << Return << '\n');
+  }
+
+  void AdvanceCycle() override { ++Cycle; }
+  void Reset() override {
+    Outstanding.clear();
+    Cycle = NextEntry = 0;
+  }
+};
+
+class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
+  static bool isWholeSelfLoop(ScheduleDAGInstrs &DAG) {
+    const MachineBasicBlock &MBB = *DAG.begin()->getParent();
+    return MBB.isSuccessor(&MBB) && DAG.begin() == MBB.getFirstNonPHI() &&
+           DAG.end() == MBB.getFirstTerminator();
+  }
+
+  static void reserveEntryWork(ScheduleDAGInstrs &D, const SIInstrInfo &TII,
+                               ArrayRef<SUnit *> Loads,
+                               unsigned DSReadIssueCycles) {
+    const auto *BB = D.begin()->getParent();
+    if (BB->isSuccessor(BB) || BB->succ_size() != 1 ||
+        D.end() != BB->getFirstTerminator())
+      return;
+    const auto *Loop = *BB->succ_begin();
+    if (!Loop->isSuccessor(Loop))
+      return;
+
+    bool HeaderWait = false;
+    for (const auto &MI : *Loop) {
+      if (PlumbModel::isAsyncCopy(MI, TII) ||
+          PlumbModel::isCopyStage(MI, AMDGPU::ASYNCMARK))
+        return;
+      if (PlumbModel::isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
+        HeaderWait = MI.getOperand(0).getImm() == 0;
+        break;
+      }
+    }
+    if (!HeaderWait)
+      return;
+
+    bool Marked = false, Drained = false;
+    unsigned Return = 0;
+    SUnit *Last = nullptr;
+    for (auto &SU : D.SUnits) {
+      auto &MI = *SU.getInstr();
+      if (PlumbModel::isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
+        if (MI.getOperand(0).getImm())
+          return;
+        Drained = true;
+        Marked = false;
+        Last = nullptr;
+        Return = 0;
+      } else if (PlumbModel::isCopyStage(MI, AMDGPU::ASYNCMARK)) {
+        Marked = true;
+      } else if (PlumbModel::isAsyncCopy(MI, TII)) {
+        if (Marked || !llvm::is_contained(Loads, &SU))
+          return;
+        Last = &SU;
+        Return = std::max(Return, getPlumbVMEMReturn(MI, TII));
+      }
+    }
+    if (!Drained || !Marked || !Last ||
+        Return != getPlumbVMEMReturn(*Last->getInstr(), TII))
+      return;
+
+    SmallVector<SUnit *> Reads, Inits;
+    unsigned Work = 0;
+    for (auto &SU : D.SUnits) {
+      if (SU.NodeNum <= Last->NodeNum)
+        continue;
+      auto &MI = *SU.getInstr();
+      Work += isDSRead(MI) ? DSReadIssueCycles : 1;
+      if (!D.canAddEdge(Last, &SU) || !D.canAddEdge(&SU, Last))
+        continue;
+      if (isDSRead(MI))
+        Reads.push_back(&SU);
+      else if (MI.getOpcode() == AMDGPU::AV_MOV_B32_IMM_PSEUDO &&
+               SU.Succs.empty() && SU.Preds.empty() &&
+               MI.getOperand(1).isImm() && MI.getOperand(1).getImm() == 0)
+        Inits.push_back(&SU);
+    }
+    if (Work >= Return || Reads.empty() || Inits.empty())
+      return;
+
+    Reads.append(Inits);
+    SDep Order(Last, SDep::Barrier);
+    Order.setLatency(1);
+    for (auto *SU : Reads)
+      if (D.addEdge(SU, Order))
+        DEBUG_WITH_TYPE("plumb-vmem-tcp-fifo", dbgs() << "PLUMBVMEM reserve "
+                                                      << *Last << " -> " << *SU
+                                                      << '\n');
+  }
+
+  static void raiseLoadMFMALatency(ScheduleDAGInstrs &DAG) {
+    if (!isWholeSelfLoop(DAG))
+      return;
+    for (SUnit &Consumer : DAG.SUnits) {
+      if (!SIInstrInfo::isMFMA(*Consumer.getInstr()))
+        continue;
+      SmallVector<SDep, 4> Edges;
+      for (const SDep &Pred : Consumer.Preds) {
+        if (Pred.getKind() != SDep::Data || Pred.getSUnit()->isBoundaryNode() ||
+            Pred.getLatency() >= PlumbLoadMFMALatency)
+          continue;
+        const MachineInstr &Load = *Pred.getSUnit()->getInstr();
+        if (Load.getOpcode() != AMDGPU::BUFFER_LOAD_DWORDX4_OFFEN ||
+            Pred.getReg() != Load.getOperand(0).getReg())
+          continue;
+        SDep &Data = Edges.emplace_back(Pred);
+        Data.setLatency(PlumbLoadMFMALatency);
+        DEBUG_WITH_TYPE("plumb-vmem-tcp-fifo",
+                        dbgs() << "PLUMBVMEM load to MFMA " << *Pred.getSUnit()
+                               << " -> " << Consumer << " " << Pred.getLatency()
+                               << "->" << Data.getLatency() << '\n');
+      }
+      for (const SDep &Data : Edges)
+        Consumer.addPred(Data);
+    }
+  }
+
+  static void raiseFIFOHeights(ArrayRef<SUnit *> Loads,
+                               ArrayRef<unsigned> Bytes,
+                               const SIInstrInfo &TII) {
+    SmallVector<unsigned, 32> Base, FirstFitting;
+    uint64_t LiveBytes = 0;
+    unsigned First = 0;
+    for (unsigned I = 0; I < Loads.size(); ++I) {
+      Base.push_back(Loads[I]->getHeight());
+      LiveBytes += Bytes[I];
+      while (LiveBytes > PlumbVMEMCapacity)
+        LiveBytes -= Bytes[First++];
+      FirstFitting.push_back(First);
+    }
+
+    const unsigned N = Loads.size(), Q = PlumbVMEMQueue;
+    const uint64_t Slots = getPlumbVMEMSlots();
+    const unsigned Drain = PlumbVMEMDrain;
+    const unsigned Return = getPlumbVMEMReturn(*Loads.front()->getInstr(), TII);
+    const bool Uniform = llvm::all_of(Loads, [&](SUnit *SU) {
+      return getPlumbVMEMReturn(*SU->getInstr(), TII) == Return;
+    });
+    SmallVector<unsigned, 32> Floor = Base;
+    SmallVector<unsigned, 32> Entry(Uniform ? N : 0);
+    for (unsigned I = N; I-- > 0;) {
+      if (Uniform) {
+        // Entry I frees a queue slot for issue I+Q.
+        if (Q < N - I) {
+          Entry[I] = std::max(Entry[I], Floor[I + Q]);
+          if (Slots < N - I)
+            Entry[I] = std::max(Entry[I], Floor[I + Slots] + Return);
+          if (I) {
+            unsigned Gap = divideCeil(Bytes[I - 1], Drain);
+            Entry[I - 1] = std::max(Entry[I - 1], Entry[I] + Gap);
+          }
+          if (FirstFitting[I]) {
+            unsigned K = FirstFitting[I] - 1;
+            Entry[K] = std::max(Entry[K], Entry[I] + Return);
+          }
+        }
+        Floor[I] = std::max(Floor[I], Entry[I]);
+        if (I)
+          Floor[I - 1] = std::max(Floor[I - 1], Floor[I] + 1);
+      } else {
+        // Mixed return latencies can retire out of order.
+        if (I + 1 < N) {
+          unsigned Gap = divideCeil(Bytes[I], Drain);
+          Floor[I] = std::max(Floor[I], Floor[I + 1] + Gap);
+        }
+        if (FirstFitting[I]) {
+          unsigned K = FirstFitting[I] - 1;
+          unsigned Delay = getPlumbVMEMReturn(*Loads[K]->getInstr(), TII);
+          Floor[K] = std::max(Floor[K], Floor[I] + Delay);
+        }
+      }
+      Loads[I]->setHeightToAtLeast(Floor[I]);
+      DEBUG_WITH_TYPE("plumb-vmem-tcp-fifo-heights",
+                      dbgs() << "TCPFIFO height " << *Loads[I] << ' ' << Base[I]
+                             << " -> " << Loads[I]->getHeight() << '\n');
+    }
+  }
+
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    if (!PlumbVMEMCapacity || !PlumbVMEMDrain || !PlumbVMEMQueue ||
+        PlumbVMEMReturn > 65535 || PlumbVMEMCGReturn > 65535 ||
+        PlumbLoadMFMALatency > 65535)
+      report_fatal_error("Invalid Plumb VMEM FIFO parameters");
+    const auto &TII = *DAG->MF.getSubtarget<GCNSubtarget>().getInstrInfo();
+    SmallVector<SUnit *, 32> Loads;
+    SmallVector<unsigned, 32> Bytes;
+    for (SUnit &SU : DAG->SUnits) {
+      if (unsigned Size = getPlumbVMEMLoadFootprint(*SU.getInstr(), TII)) {
+        Loads.push_back(&SU);
+        Bytes.push_back(Size);
+      }
+    }
+    if (Loads.empty())
+      return;
+
+    // Check nonadjacent pairs too, before adding any edges.
+    for (unsigned I = 1; I < Loads.size(); ++I)
+      for (unsigned J = 0; J < I; ++J)
+        if (!DAG->canAddEdge(Loads[I], Loads[J])) {
+          DEBUG_WITH_TYPE("plumb-vmem-tcp-fifo",
+                          dbgs() << "TCPFIFO DAG conflicts with input order; "
+                                    "pace selected order\n");
+          return;
+        }
+
+    for (unsigned I = 1; I < Loads.size(); ++I) {
+      SDep Dep(Loads[I - 1], SDep::Barrier);
+      Dep.setLatency(1);
+      bool Added = DAG->addEdge(Loads[I], Dep);
+      assert(Added && "Verified order must admit a forward pacing edge");
+      (void)Added;
+    }
+    const bool Boost = PlumbVMEMTcpFIFOHeights &&
+                       (PlumbVMEMLoopHeights || !isWholeSelfLoop(*DAG));
+    if (PlumbLoadMFMALatency)
+      raiseLoadMFMALatency(*DAG);
+    if (PlumbReserveDMAEntry)
+      reserveEntryWork(*DAG, TII, Loads, getPlumbDSIssueCycles());
+    if (Boost)
+      raiseFIFOHeights(Loads, Bytes, TII);
+  }
+};
 
 class PlumbLDSDMALatencyMutation : public ScheduleDAGMutation {
 public:
@@ -1272,6 +1657,14 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
     Top.HazardRec = std::move(Multi);
   }
 
+  if (ST.hasGFX950Insts() && usePlumbTCPFIFO()) {
+    auto Multi = std::make_unique<MultiHazardRecognizer>();
+    Multi->AddHazardRecognizer(std::move(Top.HazardRec));
+    Multi->AddHazardRecognizer(
+        std::make_unique<PlumbVMEMTcpHazardRecognizer>(*ST.getInstrInfo()));
+    Top.HazardRec = std::move(Multi);
+    return;
+  }
   AMDGPU::addCacheCapacityHazardRecognizer(Top.HazardRec, ST);
 }
 
@@ -1291,7 +1684,10 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   if (PlumbLDSReadLatency)
     DAG.addMutation(std::make_unique<PlumbLDSReadLatencyMutation>());
 
-  DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
+  if (usePlumbTCPFIFO())
+    DAG.addMutation(std::make_unique<PlumbVMEMFIFOMutation>());
+  else
+    DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
 }
 
 void GCNPlumbSchedStrategy::advanceToPlumbBufferSlot(SUnit *SU) {

@@ -90,10 +90,12 @@ static cl::opt<bool> L1FillOnFirstLoad(
              "remaining L1 capacity is 0 so subsequent loads wait "
              "needed-space/speed."));
 
+bool isCacheCapacityHazardEnabled() { return L1Hazard && L1Bytes; }
+
 CacheCapacityHazardRecognizer *addCacheCapacityHazardRecognizer(
     std::unique_ptr<ScheduleHazardRecognizer> &HazardRec,
     const GCNSubtarget &ST) {
-  if (!L1Hazard || !L1Bytes)
+  if (!isCacheCapacityHazardEnabled())
     return nullptr;
   auto L1 = std::make_unique<CacheCapacityHazardRecognizer>(
       L1Bytes,

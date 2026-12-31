@@ -23,6 +23,8 @@ constexpr unsigned LDSReturnLatency = 35;
 /// LDS reads of one wave that can wait for service (one wave per SIMD).
 constexpr unsigned LDSFIFOSize = 4;
 
+bool isCopyStage(const MachineInstr &MI, unsigned Opcode);
+bool isAsyncCopy(const MachineInstr &MI, const SIInstrInfo &TII);
 bool isDSRead(const MachineInstr &MI);
 
 unsigned getLDSReadServiceClocks(const MachineInstr &MI,
