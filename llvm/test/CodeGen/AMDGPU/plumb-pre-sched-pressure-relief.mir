@@ -15,6 +15,13 @@
 # RUN:   -amdgpu-plumb-pre-sched-pressure-relief -verify-machineinstrs \
 # RUN:   -debug-only=plumb-pressure-relief %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=DISABLED --allow-empty
 
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-pre-sched-pressure-relief -amdgpu-plumb-relief-min-live-fixed-vgpr=224 \
+# RUN:   -debug-only=plumb-pressure-relief,machine-scheduler %s -o /dev/null 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=FLOOR --implicit-check-not='VGPR relief:' --implicit-check-not='retry with VGPR relief'
+
+# FLOOR: ready_relief:%bb.1: {{.*}} relief=1
+# FLOOR: Scheduling SU(1) %wide:vreg_1024 = IMPLICIT_DEF
 # DISABLED-NOT: relief=
 
 # A 7–8 waves/EU range uses the budget for seven waves, not eight. Flexible
