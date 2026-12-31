@@ -1,0 +1,56 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-vmem-tcp-fifo-heights \
+# RUN:   -amdgpu-plumb-buffer-mfma-latency=320 -verify-machineinstrs \
+# RUN:   -debug-only=plumb-region-planner,plumb-vmem-tcp-fifo,plumb-ds-issue,plumb-vmem-tcp-fifo-heights,plumb-ready-mfma \
+# RUN:   %s -o /dev/null 2>&1 | FileCheck %s --check-prefixes=PLAN,AUTO
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-vmem-tcp-fifo-heights \
+# RUN:   -amdgpu-plumb-buffer-mfma-latency=320 -amdgpu-plumb-vmem-tcp-fifo-loop-heights \
+# RUN:   -amdgpu-plumb-lds-read-three-cycle-issue=false -amdgpu-plumb-loop-ready=false \
+# RUN:   -debug-only=plumb-region-planner,plumb-vmem-tcp-fifo,plumb-ds-issue,plumb-vmem-tcp-fifo-heights,plumb-ready-mfma \
+# RUN:   %s -o /dev/null 2>&1 | FileCheck %s --check-prefixes=PLAN,BASE --implicit-check-not=PLUMBDS --implicit-check-not=PLUMBMMA
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-vmem-tcp-fifo-heights -amdgpu-plumb-buffer-mfma-latency=320 \
+# RUN:   -debug-only=plumb-region-planner,plumb-vmem-tcp-fifo,plumb-ds-issue,plumb-vmem-tcp-fifo-heights,plumb-ready-mfma \
+# RUN:   %s -o /dev/null 2>&1 | FileCheck %s --check-prefix=BASE --implicit-check-not=PLUMBPLAN --implicit-check-not=PLUMBDS --implicit-check-not=PLUMBMMA
+
+# PLAN-NOT: PLUMBPLAN mixed inputs %bb.0
+# PLAN: PLUMBPLAN mixed inputs %bb.1
+# PLAN: TCPFIFO bb.0
+# AUTO-NOT: TCPFIFO height
+# AUTO: TCPFIFO bb.1
+# AUTO: PLUMBDS bb.1 SU(2) issue=[[#C:]]
+# AUTO-SAME: next=[[#C+3]]
+# AUTO: PLUMBMMA pick bb.1
+# BASE: PLUMBVMEM load to MFMA SU(3) -> SU(4)
+# BASE: TCPFIFO height SU(3)
+# BASE: TCPFIFO bb.1
+
+--- |
+  define amdgpu_kernel void @mixed_operands(ptr addrspace(3) noalias %a, ptr addrspace(3) noalias %b) { ret void }
+...
+---
+name: mixed_operands
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0_vgpr1_vgpr2_vgpr3, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $asyncmarker, $asynccnt, $tensorcnt
+    WAIT_ASYNCMARK 0, .AllStages, implicit $asyncmarker
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048) into %ir.a, addrspace 3)
+    ASYNCMARK .AllStages, implicit-def $asyncmarker, implicit $asyncmarker, implicit $asynccnt, implicit $tensorcnt
+    dead %0:vgpr_32 = DS_READ_B32_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s32) from %ir.b, addrspace 3)
+    dead %1:vgpr_32 = AV_MOV_B32_IMM_PSEUDO 0, implicit $exec
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0_vgpr1_vgpr2_vgpr3, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $asyncmarker
+    WAIT_ASYNCMARK 0, .AllStages, implicit $asyncmarker
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048) into %ir.a, addrspace 3)
+    %5:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128) from %ir.b, addrspace 3)
+    %2:av_128_align2 = BUFFER_LOAD_DWORDX4_OFFEN $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec :: (load (s128), addrspace 8)
+    dead %3:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 %2, %5, 0, 0, 0, 0, implicit $mode, implicit $exec
+    dead %4:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 $vgpr0_vgpr1_vgpr2_vgpr3, $vgpr0_vgpr1_vgpr2_vgpr3, 0, 0, 0, 0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1
+...

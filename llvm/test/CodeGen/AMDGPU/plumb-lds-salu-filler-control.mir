@@ -5,6 +5,10 @@
 # RUN:   -verify-machineinstrs %s -o - 2>&1 | FileCheck %s
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
 # RUN:   -amdgpu-l1-hazard=false -amdgpu-plumb-lds-read-issue -amdgpu-plumb-lds-no-issue-preference \
+# RUN:   -amdgpu-plumb-region-plan -debug-only=plumb-lds-filler \
+# RUN:   -verify-machineinstrs %s -o - 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-l1-hazard=false -amdgpu-plumb-lds-read-issue -amdgpu-plumb-lds-no-issue-preference \
 # RUN:   -debug-only=plumb-lds-filler -verify-machineinstrs %s -o - 2>&1 \
 # RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not=PLUMBFILL
 

@@ -6,6 +6,10 @@
 # RUN:   -amdgpu-plumb-buffer-first-vmem-slot -verify-machineinstrs \
 # RUN:   -debug-only=machine-scheduler,gcn-hazard-recognizer,gcn-hazard-recognizer-verbose \
 # RUN:   -filetype=null %s 2>&1 | FileCheck %s --check-prefix=FIRST
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-lds-dma-issue -verify-machineinstrs \
+# RUN:   -debug-only=machine-scheduler,gcn-hazard-recognizer,gcn-hazard-recognizer-verbose \
+# RUN:   -filetype=null %s 2>&1 | FileCheck %s --check-prefix=FIRST
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
 # RUN:   -verify-machineinstrs %s -o %t.off
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
