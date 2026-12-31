@@ -11,6 +11,8 @@
 
 #include "llvm/ADT/ArrayRef.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+#include "llvm/ADT/STLExtras.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include <optional>
 
@@ -50,6 +52,15 @@ public:
   void plan(const MachineFunction &MF, const MachineLoopInfo *MLI,
             ArrayRef<Region> Regions, bool ModelReadExits);
 
+  /// The region feeds MFMAs from both buffer loads and staged LDS reads.
+  bool hasMixedMFMAInputs(Region R) const {
+    return !DirectLoads.empty() &&
+           llvm::any_of(make_range(R.first, R.second),
+                        [&](const MachineInstr &MI) {
+                          return DirectLoads.contains(&MI);
+                        });
+  }
+
   /// Scheduler cycles from region end to the first covering wait.
   std::optional<unsigned> getCopyDeadline(const MachineInstr &MI) const {
     auto It = CopyDeadline.find(&MI);
@@ -65,6 +76,7 @@ public:
   }
 
 private:
+  DenseSet<const MachineInstr *> DirectLoads;
   DenseMap<const MachineInstr *, unsigned> CopyDeadline;
   DenseMap<const MachineInstr *, unsigned> ReadExitLatency;
   DenseMap<const MachineInstr *, unsigned> ReadSpacing;

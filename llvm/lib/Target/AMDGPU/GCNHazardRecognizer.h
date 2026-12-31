@@ -55,6 +55,7 @@ public:
 private:
   // Operating mode determines which hazards are checked.
   OperatingMode Mode;
+  bool PlumbBufferFirstVMEMSlot = false;
 
   // This variable stores the instruction that has been emitted this cycle. It
   // will be added to EmittedInstrs, when AdvanceCycle() or RecedeCycle() is
@@ -326,6 +327,9 @@ public:
   bool emittedUnpackedVALU() const { return EmittedUnpackedVALU; }
 
   unsigned getPlumbTRANSWait() const;
+  void setPlumbBufferFirstVMEMSlot(bool Enable) {
+    PlumbBufferFirstVMEMSlot = Enable;
+  }
   bool needsPlumbBufferSlot(const MachineInstr &MI) const;
 
   /// After issuing MI, close its buffer-load shadow and return the number of

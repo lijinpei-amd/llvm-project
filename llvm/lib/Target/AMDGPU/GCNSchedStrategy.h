@@ -267,6 +267,9 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   GCNHazardRecognizer *CoExecHazard = nullptr;
   PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
   bool PlaceLDSWaits = false;
+  bool PreferReadyMFMA = false;
+  bool FillLDSGaps = false;
+  unsigned DSReadIssueCycles = 1;
   bool PreferVGPRRelief = false;
   bool RetryVGPRRelief = false;
   size_t RegionWaitStart = 0;

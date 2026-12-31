@@ -81,6 +81,16 @@ bool PlumbModel::isAsyncCopy(const MachineInstr &MI, const SIInstrInfo &TII) {
 
 namespace {
 
+static bool feedsMFMA(const MachineInstr &MI, const MachineRegisterInfo &MRI) {
+  for (const MachineOperand &Def : MI.all_defs())
+    if (Def.getReg().isVirtual() &&
+        any_of(
+            MRI.use_nodbg_instructions(Def.getReg()),
+            [](const MachineInstr &Use) { return SIInstrInfo::isMFMA(Use); }))
+      return true;
+  return false;
+}
+
 /// Estimate issue and MFMA demand in scheduler cycles.
 class LengthBound {
   const SIInstrInfo &TII;
@@ -224,6 +234,7 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
                                  bool ModelReadExits) {
   const SIInstrInfo &TII = *MF.getSubtarget<GCNSubtarget>().getInstrInfo();
   const MachineRegisterInfo &MRI = MF.getRegInfo();
+  DirectLoads.clear();
   CopyDeadline.clear();
   ReadExitLatency.clear();
   ReadSpacing.clear();
@@ -245,7 +256,8 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
     PendingLoads Pending;
     LengthBound Length(TII);
     SmallPtrSet<const MachineInstr *, 32> InRegion;
-    bool HasMFMA = false;
+    bool HasMFMA = false, HasDMA = false, HasMFMARead = false;
+    const MachineInstr *DirectLoad = nullptr;
     unsigned DrainedReads = 0;
     for (const MachineInstr &MI : make_range(Begin, End)) {
       InRegion.insert(&MI);
@@ -269,10 +281,21 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
                  MI.getOperand(0).getImm() == LgkmZero) {
         DrainedReads = Pending.Reads.size();
       } else if (isAsyncCopy(MI, TII)) {
+        HasDMA = true;
         Pending.Copies.push_back({&MI, 0});
       } else if (isDSRead(MI)) {
+        HasMFMARead = HasMFMARead || feedsMFMA(MI, MRI);
         Pending.Reads.push_back({&MI});
+      } else if (!DirectLoad && SIInstrInfo::isMUBUF(MI) && MI.mayLoad() &&
+                 !MI.mayStore() && !SIInstrInfo::isAtomic(MI) &&
+                 feedsMFMA(MI, MRI)) {
+        DirectLoad = &MI;
       }
+    }
+    if (DirectLoad && HasMFMARead && HasDMA) {
+      DirectLoads.insert(DirectLoad);
+      LLVM_DEBUG(dbgs() << "PLUMBPLAN mixed inputs "
+                        << printMBBReference(*Begin->getParent()) << '\n');
     }
     if (Pending.Copies.empty() && Pending.Reads.empty())
       continue;

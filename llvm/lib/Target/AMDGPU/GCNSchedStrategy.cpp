@@ -1005,6 +1005,11 @@ static bool usePlumbRegionPlan() {
   return PlumbRegionPlan && usePlumbTCPFIFO();
 }
 
+static cl::opt<bool> PlumbBufferFirstVMEMSlot(
+    "amdgpu-plumb-buffer-first-vmem-slot", cl::Hidden, cl::init(false),
+    cl::desc("After a gfx950 Plumb buffer load co-issues at the first VMEM "
+             "slot, skip to the first MFMA slot and close the shadow"));
+
 static cl::opt<bool> PlumbLDSReadIssue(
     "amdgpu-plumb-lds-read-issue", cl::Hidden, cl::init(false),
     cl::desc("Model gfx950 LDS read issue and prefer LDS reads after VALU in "
@@ -1018,7 +1023,10 @@ static cl::opt<bool> PlumbLDSReadThreeCycleIssue(
     "amdgpu-plumb-lds-read-three-cycle-issue", cl::Hidden, cl::init(false),
     cl::desc("Model DS reads as occupying three Plumb issue cycles on gfx950"));
 
-static unsigned getPlumbDSIssueCycles() {
+static unsigned getPlumbDSIssueCycles(bool Mixed) {
+  if (Mixed && !PlumbLDSReadThreeCycleIssue.getNumOccurrences() &&
+      !PlumbLDSReadTwoCycleIssue.getNumOccurrences())
+    return 3;
   return PlumbLDSReadThreeCycleIssue ? 3 : PlumbLDSReadTwoCycleIssue ? 2 : 1;
 }
 
@@ -1221,7 +1229,8 @@ class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
   }
 
   static void reserveEntryWork(ScheduleDAGInstrs &D, const SIInstrInfo &TII,
-                               ArrayRef<SUnit *> Loads) {
+                               ArrayRef<SUnit *> Loads,
+                               unsigned DSReadIssueCycles) {
     const auto *BB = D.begin()->getParent();
     if (BB->isSuccessor(BB) || BB->succ_size() != 1 ||
         D.end() != BB->getFirstTerminator())
@@ -1274,7 +1283,7 @@ class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
       if (SU.NodeNum <= Last->NodeNum)
         continue;
       auto &MI = *SU.getInstr();
-      Work += isDSRead(MI) ? getPlumbDSIssueCycles() : 1;
+      Work += isDSRead(MI) ? DSReadIssueCycles : 1;
       if (!D.canAddEdge(Last, &SU) || !D.canAddEdge(&SU, Last))
         continue;
       if (isDSRead(MI))
@@ -1429,10 +1438,26 @@ public:
     const auto &TII = *DAG->MF.getSubtarget<GCNSubtarget>().getInstrInfo();
     SmallVector<SUnit *, 32> Loads;
     SmallVector<unsigned, 32> Bytes;
+    const bool PlanHeights =
+        PlumbRegionPlan && !PlumbVMEMTcpFIFOHeights.getNumOccurrences();
+    uint64_t CopyBytes = 0, OtherBytes = 0;
+    bool OverCapacity = false;
     for (SUnit &SU : DAG->SUnits) {
       if (unsigned Size = getPlumbVMEMLoadFootprint(*SU.getInstr(), TII)) {
         Loads.push_back(&SU);
         Bytes.push_back(Size);
+        if (!PlanHeights || OverCapacity)
+          continue;
+        if (PlumbModel::isAsyncCopy(*SU.getInstr(), TII))
+          CopyBytes += Size;
+        else
+          OtherBytes += Size;
+        OverCapacity |= CopyBytes + OtherBytes > PlumbVMEMCapacity;
+      } else if (PlanHeights &&
+                 PlumbModel::isCopyStage(*SU.getInstr(),
+                                         AMDGPU::WAIT_ASYNCMARK) &&
+                 SU.getInstr()->getOperand(0).getImm() == 0) {
+        CopyBytes = 0;
       }
     }
     if (Loads.empty())
@@ -1455,14 +1480,18 @@ public:
       assert(Added && "Verified order must admit a forward pacing edge");
       (void)Added;
     }
-    bool Boost = PlumbVMEMTcpFIFOHeights &&
-                 (PlumbVMEMLoopHeights || !isWholeSelfLoop(*DAG));
+    const bool Mixed = Planner.hasMixedMFMAInputs({DAG->begin(), DAG->end()});
+    const bool LoopHeights = PlumbVMEMLoopHeights.getNumOccurrences()
+                                 ? PlumbVMEMLoopHeights.getValue()
+                                 : !Mixed;
+    const bool Heights = PlumbVMEMTcpFIFOHeights || OverCapacity;
+    const bool Boost = Heights && (LoopHeights || !isWholeSelfLoop(*DAG));
     if (Boost && PlumbRegionPlan)
       addCopyExitEdges(*DAG, Loads, Bytes, TII);
     if (PlumbLoadMFMALatency)
       raiseLoadMFMALatency(*DAG);
     if (PlumbReserveDMAEntry)
-      reserveEntryWork(*DAG, TII, Loads);
+      reserveEntryWork(*DAG, TII, Loads, getPlumbDSIssueCycles(Mixed));
     if (Boost)
       raiseFIFOHeights(Loads, Bytes, TII);
   }
@@ -1679,8 +1708,7 @@ public:
 
   void EmitInstruction(SUnit *SU) override {
     const MachineInstr &MI = *SU->getInstr();
-    if (PlumbLDSSALUFiller)
-      LastIssued = SU;
+    LastIssued = SU;
     if (isDSRead(MI)) {
       unsigned Start = std::max(Cycle, LDSFree);
       LDSFree = Start + PlumbModel::getLDSReadServiceClocks(MI, TII);
@@ -1794,6 +1822,13 @@ bool GCNPlumbSchedStrategy::retryWithVGPRRelief() {
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  const bool Mixed = Planner.hasMixedMFMAInputs({DAG->begin(), DAG->end()});
+  DSReadIssueCycles = getPlumbDSIssueCycles(Mixed);
+  PreferReadyMFMA =
+      PlumbLoopReady.getNumOccurrences() ? PlumbLoopReady.getValue() : Mixed;
+  FillLDSGaps = PlumbLDSSALUFiller.getNumOccurrences()
+                    ? PlumbLDSSALUFiller.getValue()
+                    : usePlumbRegionPlan() && DSReadIssueCycles == 1;
   RegionWaitStart = LDSWaits.size();
   const bool Retry = std::exchange(RetryVGPRRelief, false);
   PreferVGPRRelief =
@@ -1814,6 +1849,10 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
     auto Recognizer = std::make_unique<GCNHazardRecognizer>(
         DAG->MF, GCNHazardRecognizer::OperatingMode::Plumb);
+    Recognizer->setPlumbBufferFirstVMEMSlot(
+        PlumbBufferFirstVMEMSlot.getNumOccurrences()
+            ? PlumbBufferFirstVMEMSlot.getValue()
+            : usePlumbRegionPlan() && PlumbLDSDMAIssue && !Mixed);
     CoExecHazard = Recognizer.get();
     Top.HazardRec = std::move(Recognizer);
   }
@@ -1959,11 +1998,11 @@ SUnit *GCNPlumbSchedStrategy::pickNode(bool &IsTopNode) {
     return nullptr;
   };
   function_ref<SUnit *()> PreferTopPick;
-  if (PlumbLoopReady &&
+  if (PreferReadyMFMA &&
       DAG->begin()->getParent()->isSuccessor(DAG->begin()->getParent()))
     PreferTopPick = FindReadyMFMA;
 
-  if (!PlumbLDSSALUFiller || !LDSReadHazard || !RegionPolicy.OnlyTopDown ||
+  if (!FillLDSGaps || !LDSReadHazard || !RegionPolicy.OnlyTopDown ||
       SchedModel->getIssueWidth() != 1)
     return pickNodeImpl(IsTopNode, nullptr, PreferTopPick);
 
@@ -2025,11 +2064,11 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
     DownwardTracker.advance(*SU->getInstr());
   GCNSchedStrategy::schedNode(SU, IsTopNode);
   const MachineInstr &MI = *SU->getInstr();
-  if (getPlumbDSIssueCycles() > 1 && IsTopNode && isDSRead(MI) &&
+  if (DSReadIssueCycles > 1 && IsTopNode && isDSRead(MI) &&
       MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() &&
       SchedModel->getIssueWidth() == 1 &&
       SchedModel->getNumMicroOps(&MI) == 1) {
-    Top.bumpCycle(Top.getCurrCycle() + getPlumbDSIssueCycles() - 1);
+    Top.bumpCycle(Top.getCurrCycle() + DSReadIssueCycles - 1);
     DEBUG_WITH_TYPE("plumb-ds-issue",
                     dbgs() << "PLUMBDS bb." << MI.getParent()->getNumber()
                            << ' ' << *SU << " issue=" << SU->TopReadyCycle
