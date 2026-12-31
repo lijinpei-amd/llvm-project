@@ -69,7 +69,8 @@ protected:
   SUnit *pickNodeBidirectional(bool &IsTopNode, bool &PickedPending);
 
   SUnit *pickNodeImpl(bool &IsTopNode,
-                     function_ref<SUnit *(SUnit *)> RewriteTopPick);
+                     function_ref<SUnit *(SUnit *)> RewriteTopPick,
+                     function_ref<SUnit *()> PreferTopPick = nullptr);
   SUnit *takeReadyPick(SUnit *SU);
   void pickNodeFromQueue(SchedBoundary &Zone, const CandPolicy &ZonePolicy,
                          const RegPressureTracker &RPTracker,
