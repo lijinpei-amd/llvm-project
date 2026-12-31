@@ -599,6 +599,14 @@ createGCNMaxILPMachineScheduler(MachineSchedContext *C) {
 }
 
 static ScheduleDAGInstrs *
+createGCNPlumbMachineScheduler(MachineSchedContext *C) {
+  auto *DAG =
+      new GCNScheduleDAGMILive(C, std::make_unique<GCNPlumbSchedStrategy>(C));
+  DAG->addIGLPMutations(AMDGPU::SchedulingPhase::Initial);
+  return DAG;
+}
+
+static ScheduleDAGInstrs *
 createGCNMaxMemoryClauseMachineScheduler(MachineSchedContext *C) {
   const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
   ScheduleDAGMILive *DAG = new GCNScheduleDAGMILive(
@@ -655,6 +663,10 @@ GCNMaxOccupancySchedRegistry("gcn-max-occupancy",
 static MachineSchedRegistry
     GCNMaxILPSchedRegistry("gcn-max-ilp", "Run GCN scheduler to maximize ilp",
                            createGCNMaxILPMachineScheduler);
+
+static MachineSchedRegistry
+    GCNPlumbSchedRegistry("gcn-plumb", "Run GCN Plumb scheduler",
+                          createGCNPlumbMachineScheduler);
 
 static MachineSchedRegistry GCNMaxMemoryClauseSchedRegistry(
     "gcn-max-memory-clause", "Run GCN scheduler to maximize memory clause",
@@ -1228,6 +1240,9 @@ GCNTargetMachine::createMachineScheduler(MachineSchedContext *C) const {
   if (SchedStrategy == "max-ilp")
     return createGCNMaxILPMachineScheduler(C);
 
+  if (SchedStrategy == "plumb")
+    return createGCNPlumbMachineScheduler(C);
+
   if (SchedStrategy == "max-memory-clause")
     return createGCNMaxMemoryClauseMachineScheduler(C);
 
@@ -1250,13 +1265,19 @@ GCNTargetMachine::createMachineScheduler(MachineSchedContext *C) const {
 
 ScheduleDAGInstrs *
 GCNTargetMachine::createPostMachineScheduler(MachineSchedContext *C) const {
-  if (useNoopPostScheduler(CLOpts, C->MF->getFunction()))
+  const Function &F = C->MF->getFunction();
+  const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
+  auto SchedOverride = MachineSchedRegistry::getCommandLineOverride();
+  bool UsePlumb = SchedOverride
+                      ? SchedOverride == createGCNPlumbMachineScheduler
+                      : !ST.enableSIScheduler() &&
+                            AMDGPU::getSchedStrategy(CLOpts, F) == "plumb";
+  if (UsePlumb || useNoopPostScheduler(CLOpts, F))
     return createGCNNoopPostMachineScheduler(C);
 
   ScheduleDAGMI *DAG =
       new GCNPostScheduleDAGMILive(C, std::make_unique<PostGenericScheduler>(C),
                                    /*RemoveKillFlags=*/true);
-  const GCNSubtarget &ST = C->MF->getSubtarget<GCNSubtarget>();
   DAG->addMutation(createLoadClusterDAGMutation(DAG->TII));
   if (ST.shouldClusterStores())
     DAG->addMutation(createStoreClusterDAGMutation(DAG->TII));

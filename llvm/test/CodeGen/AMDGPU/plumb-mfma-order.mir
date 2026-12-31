@@ -1,0 +1,49 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb -misched-print-dags -o /dev/null %s 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -amdgpu-sched-strategy=plumb -misched-print-dags -o /dev/null %s 2>&1 | FileCheck %s
+
+# CHECK-LABEL: mfma_order:%bb.0
+# CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_e64
+# CHECK:         SU(5): Ord Latency=4 Barrier
+# CHECK-NOT:     SU(6): Ord
+# CHECK-LABEL: SU(5): {{.*}}V_MFMA_F32_32X32X16_BF16_e64
+# CHECK:         SU(6): Data Latency=8 Reg=%5
+# CHECK:         SU(6): Ord Latency=8 Barrier
+
+---
+name: mfma_order
+body: |
+  bb.0:
+    %0:vreg_128_align2 = IMPLICIT_DEF
+    %1:areg_128_align2 = IMPLICIT_DEF
+    %2:areg_512_align2 = IMPLICIT_DEF
+    %3:areg_128_align2 = V_MFMA_F32_16X16X32_BF16_e64 %0, %0, %1, 0, 0, 0, implicit $mode, implicit $exec
+    %4:sgpr_32 = S_MOV_B32 0
+    %5:areg_512_align2 = V_MFMA_F32_32X32X16_BF16_e64 %0, %0, %2, 0, 0, 0, implicit $mode, implicit $exec
+    %6:areg_512_align2 = V_MFMA_F32_32X32X16_BF16_e64 %0, %0, %5, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %3, implicit %4, implicit %6
+...
+
+# CHECK-LABEL: mfma_cycle:%bb.0
+# CHECK-LABEL: SU(2): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         SU(4): Ord Latency=0 Artificial
+# CHECK-NOT:     SU(3): Ord
+# CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK-NOT:     SU(2): Ord
+# CHECK:         SU(4): Data Latency=4 Reg=%3
+# CHECK:         SU(7): Ord Latency=4 Barrier
+
+---
+name: mfma_cycle
+body: |
+  bb.0:
+    %0:vreg_128_align2 = IMPLICIT_DEF
+    %1:vreg_128_align2 = IMPLICIT_DEF
+    early-clobber %2:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, %0, %1, 0, 0, 0, implicit $mode, implicit $exec
+    early-clobber %3:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, %0, %1, 0, 0, 0, implicit $mode, implicit $exec
+    %4:vgpr_32 = V_ADD_F32_e32 %3.sub0, %3.sub0, implicit $mode, implicit $exec
+    SCHED_GROUP_BARRIER 2, 1, 0
+    SCHED_GROUP_BARRIER 8, 1, 0
+    early-clobber %5:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, %0, %1, 0, 0, 0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %2, implicit %4, implicit %5
+...
