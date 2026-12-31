@@ -3,6 +3,17 @@
 # RUN:   -amdgpu-l1-hazard=false -amdgpu-plumb-lds-dma-dag-spacing \
 # RUN:   -misched-print-dags -o /dev/null %s 2>&1 | FileCheck %s
 
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-vmem-tcp-fifo-heights -debug-only=plumb-vmem-tcp-fifo,plumb-vmem-tcp-fifo-heights \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefixes=BOOST,FIFO
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-vmem-tcp-fifo-heights -amdgpu-plumb-vmem-tcp-fifo-loop-heights=false \
+# RUN:   -debug-only=plumb-vmem-tcp-fifo,plumb-vmem-tcp-fifo-heights -o /dev/null %s 2>&1 \
+# RUN:   | FileCheck %s --check-prefix=FIFO --implicit-check-not='TCPFIFO height'
+
+# BOOST: TCPFIFO height SU(0) 97 -> 607
+# FIFO: TCPFIFO bb.1 SU(0) bytes=256 issue=0 entry=0 return=264
+
 # CHECK: SU(0): {{.*}}BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC
 # CHECK: Height{{ *}}: 800
 # CHECK: SU(1): Ord  Latency=16 Barrier
