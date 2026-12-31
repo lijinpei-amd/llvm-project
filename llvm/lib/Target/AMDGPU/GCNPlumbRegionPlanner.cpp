@@ -246,8 +246,6 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
 
   const auto IV =
       AMDGPU::getIsaVersion(MF.getSubtarget<GCNSubtarget>().getCPU());
-  const auto LgkmZero =
-      AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
   unsigned MaxMarks = 1;
   for (const MachineBasicBlock &MBB : MF)
     for (const MachineInstr &MI : MBB)
@@ -283,7 +281,7 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
         DrainedReads = 0;
       } else if (MI.getOpcode() == AMDGPU::S_WAITCNT &&
                  MI.getOperand(0).isImm() &&
-                 MI.getOperand(0).getImm() == LgkmZero) {
+                 AMDGPU::decodeLgkmcnt(IV, MI.getOperand(0).getImm()) == 0) {
         DrainedReads = Pending.Reads.size();
       } else if (isAsyncCopy(MI, TII)) {
         HasDMA = true;

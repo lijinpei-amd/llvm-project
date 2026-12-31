@@ -1541,11 +1541,10 @@ public:
     const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
     const SIInstrInfo &TII = *ST.getInstrInfo();
     auto IV = AMDGPU::getIsaVersion(ST.getCPU());
-    auto LgkmZero = AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
     for (SUnit &SU : DAG->SUnits) {
       const MachineInstr &MI = *SU.getInstr();
       if (MI.getOpcode() != AMDGPU::S_WAITCNT || !MI.getOperand(0).isImm() ||
-          MI.getOperand(0).getImm() != LgkmZero)
+          AMDGPU::decodeLgkmcnt(IV, MI.getOperand(0).getImm()) != 0)
         continue;
 
       SmallVector<SDep, 16> Edges;

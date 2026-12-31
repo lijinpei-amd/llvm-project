@@ -127,7 +127,8 @@ body: |
     %3:vreg_512_align2 = V_MFMA_F32_32X32X16_BF16_mac_vgprcd_e64 %2, %2, %3, 0, 0, 0, implicit $mode, implicit $exec
     %3:vreg_512_align2 = V_MFMA_F32_32X32X16_BF16_mac_vgprcd_e64 %2, %2, %3, 0, 0, 0, implicit $mode, implicit $exec
     %3:vreg_512_align2 = V_MFMA_F32_32X32X16_BF16_mac_vgprcd_e64 %2, %2, %3, 0, 0, 0, implicit $mode, implicit $exec
-    S_WAITCNT 49279
+    ; A combined wait drains the prefetch reads.
+    S_WAITCNT 0
 
   bb.2:
     S_ENDPGM 0, implicit %3, implicit %4, implicit %5, implicit %6
