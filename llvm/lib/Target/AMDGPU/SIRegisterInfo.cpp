@@ -12,6 +12,7 @@
 //===----------------------------------------------------------------------===//
 
 #include "SIRegisterInfo.h"
+#include "AMDGPUPrepareAGPRAlloc.h"
 #include "AMDGPURegisterBankInfo.h"
 #include "GCNSubtarget.h"
 #include "MCTargetDesc/AMDGPUInstPrinter.h"
@@ -458,6 +459,11 @@ bool SIRegisterInfo::isChainScratchRegister(Register VGPR) {
 const TargetRegisterClass *
 SIRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
                                           const MachineFunction &MF) const {
+  // Inflating AGPR classes to AV could undo AMDGPUPrepareAGPRAlloc's choice
+  // of AGPR destinations for loads and their propagation chains.
+  if (isAGPRClass(RC) && AMDGPU::isDSReadAGPREnabled(MF))
+    return RC;
+
   // FIXME: Should have a helper function like getEquivalentVGPRClass to get the
   // equivalent AV class. If used one, the verifier will crash after
   // RegBankSelect in the GISel flow. The aligned regclasses are not fully given
@@ -508,6 +514,22 @@ SIRegisterInfo::getLargestLegalSuperClass(const TargetRegisterClass *RC,
   }
 
   return TargetRegisterInfo::getLargestLegalSuperClass(RC, MF);
+}
+
+bool SIRegisterInfo::shouldCoalesce(MachineInstr *MI,
+                                    const TargetRegisterClass *SrcRC,
+                                    unsigned SubReg,
+                                    const TargetRegisterClass *DstRC,
+                                    unsigned DstSubReg,
+                                    const TargetRegisterClass *NewRC,
+                                    LiveIntervals &LIS) const {
+  // Coalescing across the AGPR boundary could undo a forced AGPR destination.
+  if (isAGPRClass(SrcRC) != isAGPRClass(DstRC) &&
+      AMDGPU::isDSReadAGPREnabled(*MI->getMF()))
+    return false;
+
+  return TargetRegisterInfo::shouldCoalesce(MI, SrcRC, SubReg, DstRC, DstSubReg,
+                                           NewRC, LIS);
 }
 
 Register SIRegisterInfo::getFrameRegister(const MachineFunction &MF) const {

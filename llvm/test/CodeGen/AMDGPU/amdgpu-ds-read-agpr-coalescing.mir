@@ -1,0 +1,82 @@
+# RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx950 -run-pass=register-coalescer -verify-coalescing -verify-machineinstrs -o - %s | FileCheck %s --check-prefix=ATTR
+# RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx950 -amdgpu-ds-read-agpr -run-pass=register-coalescer -verify-coalescing -verify-machineinstrs -o - %s | FileCheck %s --check-prefix=FORCE
+# RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx908 -run-pass=register-coalescer -verify-coalescing -verify-machineinstrs -o - %s | FileCheck %s --check-prefix=GFX908
+# RUN: llc -mtriple=amdgcn-amd-amdhsa -mcpu=gfx908 -amdgpu-ds-read-agpr -run-pass=register-coalescer -verify-coalescing -verify-machineinstrs -o - %s | FileCheck %s --check-prefix=GFX908
+
+# With AGPR load forcing on, the AGPR-to-AGPR copy still coalesces, but its
+# result stays in the AGPR class and the AGPR-to-AV copy survives. When forcing
+# is off, both copies coalesce into a single AV definition.
+# The flag overrides explicit opt-outs, but cannot enable this on gfx908.
+# GFX908-COUNT-4: %mixed:av_32 = AV_MOV_B32_IMM_PSEUDO 42
+# FORCE: %same:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42
+# FORCE-NEXT: %mixed:av_32 = COPY %same
+# FORCE: %same:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42
+# FORCE-NEXT: %mixed:av_32 = COPY %same
+# FORCE: %same:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42
+# FORCE-NEXT: %mixed:av_32 = COPY %same
+# FORCE: %same:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42
+# FORCE-NEXT: %mixed:av_32 = COPY %same
+
+# ATTR-LABEL: name: no_attr
+# ATTR: %mixed:av_32 = AV_MOV_B32_IMM_PSEUDO 42
+# ATTR-NEXT: S_ENDPGM 0, implicit %mixed
+# ATTR-LABEL: name: enable_attr
+# ATTR: %same:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42
+# ATTR-NEXT: %mixed:av_32 = COPY %same
+# ATTR-LABEL: name: false_attr
+# ATTR: %mixed:av_32 = AV_MOV_B32_IMM_PSEUDO 42
+# ATTR-NEXT: S_ENDPGM 0, implicit %mixed
+# ATTR-LABEL: name: zero_attr
+# ATTR: %mixed:av_32 = AV_MOV_B32_IMM_PSEUDO 42
+# ATTR-NEXT: S_ENDPGM 0, implicit %mixed
+
+--- |
+  define amdgpu_kernel void @no_attr() { ret void }
+  define amdgpu_kernel void @enable_attr() #0 { ret void }
+  define amdgpu_kernel void @false_attr() #1 { ret void }
+  define amdgpu_kernel void @zero_attr() #2 { ret void }
+
+  attributes #0 = { "amdgpu-ds-read-agpr" }
+  attributes #1 = { "amdgpu-ds-read-agpr"="false" }
+  attributes #2 = { "amdgpu-ds-read-agpr"="0" }
+...
+---
+name: no_attr
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %input:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42, implicit $exec
+    %same:agpr_32 = COPY %input
+    %mixed:av_32 = COPY %same
+    S_ENDPGM 0, implicit %mixed
+...
+---
+name: enable_attr
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %input:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42, implicit $exec
+    %same:agpr_32 = COPY %input
+    %mixed:av_32 = COPY %same
+    S_ENDPGM 0, implicit %mixed
+...
+---
+name: false_attr
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %input:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42, implicit $exec
+    %same:agpr_32 = COPY %input
+    %mixed:av_32 = COPY %same
+    S_ENDPGM 0, implicit %mixed
+...
+---
+name: zero_attr
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %input:agpr_32 = AV_MOV_B32_IMM_PSEUDO 42, implicit $exec
+    %same:agpr_32 = COPY %input
+    %mixed:av_32 = COPY %same
+    S_ENDPGM 0, implicit %mixed
+...
