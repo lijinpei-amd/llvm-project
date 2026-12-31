@@ -13,6 +13,7 @@
 #include "GCNHazardRecognizer.h"
 #include "AMDGPUTargetMachine.h"
 #include "AMDGPUWaitcntUtils.h"
+#include "GCNPlumbRegionPlanner.h"
 #include "GCNSubtarget.h"
 #include "SIMachineFunctionInfo.h"
 #include "llvm/ADT/Statistic.h"
@@ -252,10 +253,9 @@ void GCNHazardRecognizer::updateTRANSState(const MachineInstr &MI) {
     return;
 
   // AdvanceCycle consumes the issue slot before the next hazard check.
-  CyclesUntilTRANS = 2;
-  if (Mode == OperatingMode::Plumb && ST.hasGFX950Insts() &&
-      AMDGPU::isDPMACCInstruction(MI.getOpcode()))
-    CyclesUntilTRANS = 4;
+  CyclesUntilTRANS = Mode == OperatingMode::Plumb && ST.hasGFX950Insts()
+                         ? PlumbModel::getTRANSIssueCycles(MI)
+                         : 2;
   LLVM_DEBUG(dbgs() << "    TRANS hazard set: CyclesUntilTRANS="
                     << CyclesUntilTRANS << '\n');
 }

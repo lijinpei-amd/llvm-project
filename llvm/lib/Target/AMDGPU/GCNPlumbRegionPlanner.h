@@ -37,6 +37,8 @@ bool isDSRead(const MachineInstr &MI);
 unsigned getLDSReadServiceClocks(const MachineInstr &MI,
                                  const SIInstrInfo &TII);
 
+unsigned getTRANSIssueCycles(const MachineInstr &MI);
+
 unsigned getVALUIssueClocks(const MachineInstr &MI, const SIInstrInfo &TII);
 
 unsigned getLoadedLDSReadLatency(const MachineInstr &MI,

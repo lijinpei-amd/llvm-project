@@ -46,12 +46,17 @@ unsigned PlumbModel::getLDSReadServiceClocks(const MachineInstr &MI,
   return 4;
 }
 
+unsigned PlumbModel::getTRANSIssueCycles(const MachineInstr &MI) {
+  assert(SIInstrInfo::isTRANS(MI));
+  return AMDGPU::isDPMACCInstruction(MI.getOpcode()) ? 4 : 2;
+}
+
 unsigned PlumbModel::getVALUIssueClocks(const MachineInstr &MI,
                                         const SIInstrInfo &TII) {
+  if (SIInstrInfo::isTRANS(MI))
+    return getTRANSIssueCycles(MI) * ClocksPerSchedCycle;
   StringRef Opcode = TII.getName(MI.getOpcode());
-  if (Opcode.starts_with("V_EXP_") || Opcode.starts_with("V_LOG_") ||
-      Opcode.starts_with("V_RCP_") || Opcode.starts_with("V_RSQ_") ||
-      Opcode.starts_with("V_SQRT_") || Opcode.contains("PERMLANE") ||
+  if (Opcode.contains("PERMLANE") ||
       Opcode.starts_with("V_MUL_LO_U32") || Opcode.starts_with("V_MAD_U64"))
     return 8;
   return ClocksPerSchedCycle;

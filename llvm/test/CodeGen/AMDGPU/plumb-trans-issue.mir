@@ -1,6 +1,9 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
 # RUN:   -debug-only=machine-scheduler -o /dev/null %s 2>&1 | FileCheck %s
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-lds-read-issue -verify-machineinstrs -debug-only=machine-scheduler \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=LDS
 
 # CHECK-LABEL: f32_trans_issue:%bb.0
 # CHECK: Scheduling SU(0) {{.*}}V_EXP_F32_e32
@@ -43,4 +46,37 @@ body: |
     %1:vgpr_32 = V_ADD_F32_e32 $vgpr0, $vgpr0, implicit $mode, implicit $exec
     %2:vreg_64_align2 = V_RCP_F64_e32 %0, implicit $mode, implicit $exec
     S_ENDPGM 0, implicit %1, implicit %2
+...
+
+# The eight-clock VALU-to-LDS gap starts after the full TRANS interval.
+# LDS-LABEL: rcp64:%bb.0
+# LDS: Scheduling SU(0) {{.*}}V_RCP_F64_e32
+# LDS: Max MOps 1 at cycle 0
+# LDS: Scheduling SU(1) {{.*}}DS_READ_B32
+# LDS: Max MOps 1 at cycle 6
+# LDS-LABEL: exp32:%bb.0
+# LDS: Scheduling SU(0) {{.*}}V_EXP_F32_e32
+# LDS: Max MOps 1 at cycle 0
+# LDS: Scheduling SU(1) {{.*}}DS_READ_B32
+# LDS: Max MOps 1 at cycle 4
+
+---
+name: rcp64
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0_vgpr1, $mode, $exec
+    %0:vreg_64_align2 = V_RCP_F64_e32 $vgpr0_vgpr1, implicit $mode, implicit $exec
+    %1:vgpr_32 = DS_READ_B32_gfx9 %0.sub0, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    S_ENDPGM 0, implicit %1
+...
+---
+name: exp32
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $mode, $exec
+    %0:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %1:vgpr_32 = DS_READ_B32_gfx9 %0, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    S_ENDPGM 0, implicit %1
 ...
