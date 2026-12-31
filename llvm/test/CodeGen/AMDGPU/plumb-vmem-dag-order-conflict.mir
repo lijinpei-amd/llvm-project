@@ -1,7 +1,7 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=scoped-noalias-aa,machine-scheduler \
-# RUN:   -misched=gcn-plumb -amdgpu-plumb-vmem-dag-exit=177 -misched-print-dags \
-# RUN:   -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 | FileCheck %s --implicit-check-not='Latency=177 Artificial'
+# RUN:   -misched=gcn-plumb -amdgpu-plumb-region-plan -amdgpu-plumb-vmem-tcp-fifo-heights -misched-print-dags \
+# RUN:   -debug-only=plumb-vmem-tcp-fifo,plumb-vmem-tcp-fifo-heights -o /dev/null %s 2>&1 | FileCheck %s --implicit-check-not='TCPFIFO height'
 
 # IGLP reverses the two DMA copies and leaves the independent middle global
 # load alone. The input-order chain would conflict across two new edges.

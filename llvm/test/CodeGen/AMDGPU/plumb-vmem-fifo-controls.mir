@@ -7,29 +7,27 @@
 # RUN:   -amdgpu-plumb-vmem-dag-queue=1 -amdgpu-plumb-vmem-dag-drain=32 \
 # RUN:   -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=DRAIN
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=machine-scheduler -misched=gcn-plumb \
-# RUN:   -amdgpu-plumb-vmem-tcp-fifo=false -amdgpu-plumb-vmem-dag-exit=177 \
+# RUN:   -amdgpu-plumb-vmem-tcp-fifo=false -amdgpu-plumb-region-plan \
 # RUN:   -misched-print-dags -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 \
-# RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not=TCPFIFO --implicit-check-not='Latency=177 Artificial'
+# RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not=TCPFIFO
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=machine-scheduler -misched=gcn-plumb \
-# RUN:   -amdgpu-plumb-vmem-dag-capacity=1024 -amdgpu-plumb-vmem-dag-exit=400 \
+# RUN:   -amdgpu-plumb-vmem-dag-capacity=1024 \
 # RUN:   -amdgpu-plumb-vmem-tcp-fifo-heights -debug-only=plumb-vmem-tcp-fifo,plumb-vmem-tcp-fifo-heights \
 # RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefixes=BOOST,TCP
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=machine-scheduler -misched=gcn-plumb \
-# RUN:   -amdgpu-plumb-vmem-dag-capacity=1024 -amdgpu-plumb-vmem-dag-exit=400 \
+# RUN:   -amdgpu-plumb-vmem-dag-capacity=1024 \
 # RUN:   -misched-print-dags -debug-only=plumb-vmem-tcp-fifo,plumb-vmem-tcp-fifo-heights \
-# RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefixes=EXIT,TCP --implicit-check-not='TCPFIFO height'
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=TCP --implicit-check-not='TCPFIFO height'
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=machine-scheduler -misched=gcn-plumb \
 # RUN:   -amdgpu-plumb-vmem-dag-capacity=1024 -amdgpu-plumb-vmem-dag-return=100 \
 # RUN:   -amdgpu-plumb-vmem-tcp-fifo-heights -debug-only=plumb-vmem-tcp-fifo,plumb-vmem-tcp-fifo-heights \
 # RUN:   -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=OVERRIDE
 
-# BOOST:      TCPFIFO height SU(4) 400 -> 400
-# BOOST-NEXT: TCPFIFO height SU(3) 401 -> 401
-# BOOST-NEXT: TCPFIFO height SU(2) 402 -> 402
-# BOOST-NEXT: TCPFIFO height SU(1) 403 -> 664
-# BOOST-NEXT: TCPFIFO height SU(0) 404 -> 668
-# EXIT: SU(4): {{.*}}GLOBAL_LOAD_DWORD
-# EXIT: ExitSU: Ord  Latency=400 Artificial
+# BOOST:      TCPFIFO height SU(4) 79 -> 79
+# BOOST-NEXT: TCPFIFO height SU(3) 80 -> 80
+# BOOST-NEXT: TCPFIFO height SU(2) 81 -> 81
+# BOOST-NEXT: TCPFIFO height SU(1) 82 -> 343
+# BOOST-NEXT: TCPFIFO height SU(0) 83 -> 347
 # TCP: TCPFIFO bb.0 SU(0) bytes=256 issue=0 entry=0 return=264
 # TCP-NEXT: TCPFIFO bb.0 SU(1) bytes=256 issue=1 entry=4 return=268
 # TCP-NEXT: TCPFIFO bb.0 SU(2) bytes=1024 issue=2 entry=268 return=532

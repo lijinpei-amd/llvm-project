@@ -1,27 +1,13 @@
 # REQUIRES: asserts
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
-# RUN:   -misched-only-block=33 -amdgpu-plumb-mha-bb33-ds-read-spacing=8 \
-# RUN:   -misched-print-dags %s -o /dev/null 2>&1 \
-# RUN:   | FileCheck %s --check-prefix=SPACING
-# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
-# RUN:   -misched-only-block=33 -misched-print-dags %s -o /dev/null 2>&1 \
-# RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not='Latency=8 Barrier'
-# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
 # RUN:   %s -o - | FileCheck %s --check-prefix=REVERT
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
 # RUN:   %s -o %t.off
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
-# RUN:   -amdgpu-plumb-mha-bb33-ds-read-spacing=8 -amdgpu-plumb-pre-sched-pressure-relief \
+# RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-pre-sched-pressure-relief \
 # RUN:   -amdgpu-plumb-relief-min-live-fixed-vgpr=224 %s -o %t.on
 # RUN: diff %t.off %t.on
 
-# OFF: gluon_attn_fwd:%bb.33
-# OFF: DS_READ_B128_gfx9
-# SPACING: gluon_attn_fwd:%bb.33
-# SPACING: SU(0): {{.*}}DS_READ_B128_gfx9
-# SPACING: SU(1): Ord  Latency=8 Barrier
-# SPACING: SU(1): {{.*}}DS_READ_B128_gfx9
-# SPACING: SU(0): Ord  Latency=8 Barrier
 # REVERT: bb.36:
 # REVERT-NEXT: S_NOP 0
 # REVERT-NEXT: %wide:vreg_1024 = IMPLICIT_DEF
