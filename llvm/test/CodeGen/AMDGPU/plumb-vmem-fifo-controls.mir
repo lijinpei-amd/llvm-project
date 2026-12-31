@@ -7,7 +7,7 @@
 # RUN:   -amdgpu-plumb-vmem-dag-queue=1 -amdgpu-plumb-vmem-dag-drain=32 \
 # RUN:   -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 | FileCheck %s --check-prefix=DRAIN
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=machine-scheduler -misched=gcn-plumb \
-# RUN:   -amdgpu-plumb-vmem-tcp-fifo=false \
+# RUN:   -amdgpu-plumb-vmem-tcp-fifo=false -amdgpu-plumb-region-plan \
 # RUN:   -misched-print-dags -debug-only=plumb-vmem-tcp-fifo -o /dev/null %s 2>&1 \
 # RUN:   | FileCheck %s --check-prefix=OFF --implicit-check-not=TCPFIFO
 # RUN: llc -mtriple=amdgpu9.50 -mcpu=gfx950 -run-pass=machine-scheduler -misched=gcn-plumb \

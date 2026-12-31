@@ -996,6 +996,15 @@ static cl::opt<unsigned> PlumbVMEMCGReturn(
     cl::desc("Override the modeled VMEM return latency for gfx950 SC0 loads "
              "in scheduler cycles"));
 
+static cl::opt<bool> PlumbRegionPlan(
+    "amdgpu-plumb-region-plan", cl::Hidden, cl::init(false),
+    cl::desc(
+        "Plan gfx950 Plumb FIFO and LDS priorities across scheduling regions"));
+
+static bool usePlumbRegionPlan() {
+  return PlumbRegionPlan && usePlumbTCPFIFO();
+}
+
 static cl::opt<bool> PlumbBufferFirstVMEMSlot(
     "amdgpu-plumb-buffer-first-vmem-slot", cl::Hidden, cl::init(false),
     cl::desc("After a gfx950 Plumb buffer load co-issues at the first VMEM "
@@ -1014,7 +1023,10 @@ static cl::opt<bool> PlumbLDSReadThreeCycleIssue(
     "amdgpu-plumb-lds-read-three-cycle-issue", cl::Hidden, cl::init(false),
     cl::desc("Model DS reads as occupying three Plumb issue cycles on gfx950"));
 
-static unsigned getPlumbDSIssueCycles() {
+static unsigned getPlumbDSIssueCycles(bool Mixed) {
+  if (Mixed && !PlumbLDSReadThreeCycleIssue.getNumOccurrences() &&
+      !PlumbLDSReadTwoCycleIssue.getNumOccurrences())
+    return 3;
   return PlumbLDSReadThreeCycleIssue ? 3 : PlumbLDSReadTwoCycleIssue ? 2 : 1;
 }
 
@@ -1063,6 +1075,35 @@ static bool isPlumbSALU(const MachineInstr &MI) {
   return MI.getOpcode() != AMDGPU::ATOMIC_FENCE &&
          MI.getOpcode() != AMDGPU::ASYNCMARK && SIInstrInfo::isHWSALU(MI);
 }
+
+class PlumbPlannedReadMutation final : public ScheduleDAGMutation {
+  const GCNPlumbRegionPlanner &Planner;
+
+public:
+  explicit PlumbPlannedReadMutation(const GCNPlumbRegionPlanner &Planner)
+      : Planner(Planner) {}
+
+  void apply(ScheduleDAGInstrs *DAG) override {
+    SUnit *Prev = nullptr;
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr &MI = *SU.getInstr();
+      if (unsigned Latency = Planner.getReadExitLatency(MI)) {
+        SDep Dep(&SU, SDep::Artificial);
+        Dep.setLatency(Latency);
+        DAG->ExitSU.addPred(Dep);
+      }
+      unsigned Spacing = Planner.getReadSpacing(MI);
+      if (!Spacing)
+        continue;
+      if (Prev) {
+        SDep Dep(Prev, SDep::Barrier);
+        Dep.setLatency(Spacing);
+        DAG->addEdge(&SU, Dep);
+      }
+      Prev = &SU;
+    }
+  }
+};
 
 static uint64_t getPlumbVMEMSlots() {
   return uint64_t(PlumbVMEMCapacity / 1024) + PlumbVMEMQueue;
@@ -1179,6 +1220,8 @@ public:
 };
 
 class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
+  const GCNPlumbRegionPlanner &Planner;
+
   static bool isWholeSelfLoop(ScheduleDAGInstrs &DAG) {
     const MachineBasicBlock &MBB = *DAG.begin()->getParent();
     return MBB.isSuccessor(&MBB) && DAG.begin() == MBB.getFirstNonPHI() &&
@@ -1351,7 +1394,42 @@ class PlumbVMEMFIFOMutation final : public ScheduleDAGMutation {
     }
   }
 
+  void addCopyExitEdges(ScheduleDAGInstrs &DAG, ArrayRef<SUnit *> Loads,
+                        ArrayRef<unsigned> Bytes,
+                        const SIInstrInfo &TII) const {
+    // Trailing ordinary loads already contribute to the ordered chain's height.
+    if (!Planner.getCopyDeadline(*Loads.back()->getInstr()))
+      return;
+    const unsigned Fill = divideCeil(PlumbVMEMCapacity, PlumbVMEMDrain);
+    uint64_t PendingBytes = 0;
+    for (auto [SU, Size] : zip(Loads, Bytes)) {
+      const MachineInstr &MI = *SU->getInstr();
+      auto Deadline = Planner.getCopyDeadline(MI);
+      if (!Deadline)
+        continue;
+      PendingBytes += Size;
+      unsigned Return = getPlumbVMEMReturn(MI, TII);
+      unsigned Slack = *Deadline;
+      // Credit whole entry intervals against the full-window return gap.
+      if (PendingBytes > PlumbVMEMCapacity && Return > Fill) {
+        Return = std::min(65535u, Return + (Return - Fill));
+        Slack = alignDown(Slack, divideCeil(Size, PlumbVMEMDrain));
+      }
+      if (Slack >= Return)
+        continue;
+      SDep Dep(SU, SDep::Artificial);
+      Dep.setLatency(Return - Slack);
+      DAG.ExitSU.addPred(Dep);
+      DEBUG_WITH_TYPE("plumb-region-planner",
+                      dbgs() << "PLUMBVMEM exit " << *SU
+                             << " latency=" << Dep.getLatency() << '\n');
+    }
+  }
+
 public:
+  explicit PlumbVMEMFIFOMutation(const GCNPlumbRegionPlanner &Planner)
+      : Planner(Planner) {}
+
   void apply(ScheduleDAGInstrs *DAG) override {
     if (!PlumbVMEMCapacity || !PlumbVMEMDrain || !PlumbVMEMQueue ||
         PlumbVMEMReturn > 65535 || PlumbVMEMCGReturn > 65535 ||
@@ -1360,10 +1438,26 @@ public:
     const auto &TII = *DAG->MF.getSubtarget<GCNSubtarget>().getInstrInfo();
     SmallVector<SUnit *, 32> Loads;
     SmallVector<unsigned, 32> Bytes;
+    const bool PlanHeights =
+        PlumbRegionPlan && !PlumbVMEMTcpFIFOHeights.getNumOccurrences();
+    uint64_t CopyBytes = 0, OtherBytes = 0;
+    bool OverCapacity = false;
     for (SUnit &SU : DAG->SUnits) {
       if (unsigned Size = getPlumbVMEMLoadFootprint(*SU.getInstr(), TII)) {
         Loads.push_back(&SU);
         Bytes.push_back(Size);
+        if (!PlanHeights || OverCapacity)
+          continue;
+        if (PlumbModel::isAsyncCopy(*SU.getInstr(), TII))
+          CopyBytes += Size;
+        else
+          OtherBytes += Size;
+        OverCapacity |= CopyBytes + OtherBytes > PlumbVMEMCapacity;
+      } else if (PlanHeights &&
+                 PlumbModel::isCopyStage(*SU.getInstr(),
+                                         AMDGPU::WAIT_ASYNCMARK) &&
+                 SU.getInstr()->getOperand(0).getImm() == 0) {
+        CopyBytes = 0;
       }
     }
     if (Loads.empty())
@@ -1386,12 +1480,18 @@ public:
       assert(Added && "Verified order must admit a forward pacing edge");
       (void)Added;
     }
-    const bool Boost = PlumbVMEMTcpFIFOHeights &&
-                       (PlumbVMEMLoopHeights || !isWholeSelfLoop(*DAG));
+    const bool Mixed = Planner.hasMixedMFMAInputs({DAG->begin(), DAG->end()});
+    const bool LoopHeights = PlumbVMEMLoopHeights.getNumOccurrences()
+                                 ? PlumbVMEMLoopHeights.getValue()
+                                 : !Mixed;
+    const bool Heights = PlumbVMEMTcpFIFOHeights || OverCapacity;
+    const bool Boost = Heights && (LoopHeights || !isWholeSelfLoop(*DAG));
+    if (Boost && PlumbRegionPlan)
+      addCopyExitEdges(*DAG, Loads, Bytes, TII);
     if (PlumbLoadMFMALatency)
       raiseLoadMFMALatency(*DAG);
     if (PlumbReserveDMAEntry)
-      reserveEntryWork(*DAG, TII, Loads, getPlumbDSIssueCycles());
+      reserveEntryWork(*DAG, TII, Loads, getPlumbDSIssueCycles(Mixed));
     if (Boost)
       raiseFIFOHeights(Loads, Bytes, TII);
   }
@@ -1431,6 +1531,38 @@ public:
         Read->setHeightDirty();
         SU.setDepthDirty();
       }
+    }
+  }
+};
+
+class PlumbLDSReadWaitLatencyMutation final : public ScheduleDAGMutation {
+public:
+  void apply(ScheduleDAGInstrs *DAG) override {
+    const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+    const SIInstrInfo &TII = *ST.getInstrInfo();
+    auto IV = AMDGPU::getIsaVersion(ST.getCPU());
+    auto LgkmZero = AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
+    for (SUnit &SU : DAG->SUnits) {
+      const MachineInstr &MI = *SU.getInstr();
+      if (MI.getOpcode() != AMDGPU::S_WAITCNT || !MI.getOperand(0).isImm() ||
+          MI.getOperand(0).getImm() != LgkmZero)
+        continue;
+
+      SmallVector<SDep, 16> Edges;
+      for (SDep Pred : SU.Preds) {
+        SUnit *Read = Pred.getSUnit();
+        if (!Pred.isBarrier() || Read->isBoundaryNode() ||
+            !isDSRead(*Read->getInstr()))
+          continue;
+        const unsigned Latency =
+            PlumbModel::getLoadedLDSReadLatency(*Read->getInstr(), TII);
+        if (Pred.getLatency() >= Latency)
+          continue;
+        Pred.setLatency(Latency);
+        Edges.push_back(Pred);
+      }
+      for (const SDep &Dep : Edges)
+        SU.addPred(Dep);
     }
   }
 };
@@ -1690,9 +1822,13 @@ bool GCNPlumbSchedStrategy::retryWithVGPRRelief() {
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
-  DSReadIssueCycles = getPlumbDSIssueCycles();
-  PreferReadyMFMA = PlumbLoopReady;
-  FillLDSGaps = PlumbLDSSALUFiller;
+  const bool Mixed = Planner.hasMixedMFMAInputs({DAG->begin(), DAG->end()});
+  DSReadIssueCycles = getPlumbDSIssueCycles(Mixed);
+  PreferReadyMFMA =
+      PlumbLoopReady.getNumOccurrences() ? PlumbLoopReady.getValue() : Mixed;
+  FillLDSGaps = PlumbLDSSALUFiller.getNumOccurrences()
+                    ? PlumbLDSSALUFiller.getValue()
+                    : usePlumbRegionPlan() && DSReadIssueCycles == 1;
   RegionWaitStart = LDSWaits.size();
   const bool Retry = std::exchange(RetryVGPRRelief, false);
   PreferVGPRRelief =
@@ -1713,7 +1849,10 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
     auto Recognizer = std::make_unique<GCNHazardRecognizer>(
         DAG->MF, GCNHazardRecognizer::OperatingMode::Plumb);
-    Recognizer->setPlumbBufferFirstVMEMSlot(PlumbBufferFirstVMEMSlot);
+    Recognizer->setPlumbBufferFirstVMEMSlot(
+        PlumbBufferFirstVMEMSlot.getNumOccurrences()
+            ? PlumbBufferFirstVMEMSlot.getValue()
+            : usePlumbRegionPlan() && PlumbLDSDMAIssue && !Mixed);
     CoExecHazard = Recognizer.get();
     Top.HazardRec = std::move(Recognizer);
   }
@@ -1755,6 +1894,13 @@ void GCNPlumbSchedStrategy::initPolicy(MachineBasicBlock::iterator Begin,
   RegionPolicy.OnlyBottomUp = false;
 }
 
+void GCNPlumbSchedStrategy::addPreIGLPMutations(ScheduleDAGMI &DAG) const {
+  // The IGLP group solver must see the required DS read order.
+  if (usePlumbRegionPlan() &&
+      DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
+    DAG.addMutation(std::make_unique<PlumbPlannedReadMutation>(Planner));
+}
+
 void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   DAG.addMutation(std::make_unique<PlumbMFMAOrderMutation>());
   if (!DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
@@ -1762,9 +1908,11 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
 
   if (PlumbLDSReadLatency)
     DAG.addMutation(std::make_unique<PlumbLDSReadLatencyMutation>());
+  if (usePlumbRegionPlan())
+    DAG.addMutation(std::make_unique<PlumbLDSReadWaitLatencyMutation>());
 
   if (usePlumbTCPFIFO())
-    DAG.addMutation(std::make_unique<PlumbVMEMFIFOMutation>());
+    DAG.addMutation(std::make_unique<PlumbVMEMFIFOMutation>(Planner));
   else
     DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
 }
@@ -1941,6 +2089,14 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
   NextFreeCycle = Top.getCurrCycle();
   if (CoExecHazard)
     NextFreeCycle += CoExecHazard->getPlumbTRANSWait();
+}
+
+void GCNPlumbSchedStrategy::planRegions(
+    const MachineFunction &MF, const MachineLoopInfo *MLI,
+    ArrayRef<GCNPlumbRegionPlanner::Region> Regions) {
+  const auto &ST = MF.getSubtarget<GCNSubtarget>();
+  if (usePlumbRegionPlan() && ST.hasGFX950Insts())
+    Planner.plan(MF, MLI, Regions, PlumbLDSReadIssue);
 }
 
 void GCNPlumbSchedStrategy::finalizeSchedule(LiveIntervals &LIS) {
@@ -2264,8 +2420,10 @@ GCNScheduleDAGMILive::GCNScheduleDAGMILive(
 }
 
 void GCNScheduleDAGMILive::addIGLPMutations(AMDGPU::SchedulingPhase Phase) {
+  auto &Strategy = static_cast<GCNSchedStrategy &>(*SchedImpl);
+  Strategy.addPreIGLPMutations(*this);
   addMutation(createIGroupLPDAGMutation(Phase));
-  static_cast<GCNSchedStrategy &>(*SchedImpl).addPostIGLPMutations(*this);
+  Strategy.addPostIGLPMutations(*this);
 }
 
 std::unique_ptr<GCNSchedStage>
@@ -2478,6 +2636,8 @@ void GCNScheduleDAGMILive::runSchedStages() {
     LIS->dump();
   }
 #endif
+
+  S.planRegions(MF, MLI, Regions);
 
   while (S.advanceStage()) {
     auto Stage = createSchedStage(S.getCurrentStage());

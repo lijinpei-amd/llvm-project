@@ -4,7 +4,7 @@
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
 # RUN:   %s -o %t.off
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
-# RUN:   -amdgpu-plumb-pre-sched-pressure-relief \
+# RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-pre-sched-pressure-relief \
 # RUN:   -amdgpu-plumb-relief-min-live-fixed-vgpr=224 %s -o %t.on
 # RUN: diff %t.off %t.on
 

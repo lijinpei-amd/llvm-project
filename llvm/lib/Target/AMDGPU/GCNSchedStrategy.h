@@ -201,9 +201,14 @@ public:
 
   void initialize(ScheduleDAGMI *DAG) override;
 
+  virtual void addPreIGLPMutations(ScheduleDAGMI &DAG) const {}
   virtual void addPostIGLPMutations(ScheduleDAGMI &DAG) const {}
 
   virtual bool retryWithVGPRRelief() { return false; }
+
+  virtual void planRegions(const MachineFunction &MF,
+                           const MachineLoopInfo *MLI,
+                           ArrayRef<GCNPlumbRegionPlanner::Region> Regions) {}
 
   virtual void finalizeSchedule(LiveIntervals &LIS) {}
 
@@ -276,6 +281,7 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   unsigned NumWaited = 0;
   unsigned NextFreeCycle = 0;
   MachineInstr *LastMI = nullptr;
+  GCNPlumbRegionPlanner Planner;
 
   void advanceToPlumbBufferSlot(SUnit *SU);
   void placeLDSWait(SUnit *SU);
@@ -292,9 +298,12 @@ public:
   void initPolicy(MachineBasicBlock::iterator Begin,
                   MachineBasicBlock::iterator End,
                   unsigned NumRegionInstrs) override;
+  void addPreIGLPMutations(ScheduleDAGMI &DAG) const override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
   bool retryWithVGPRRelief() override;
   void schedNode(SUnit *SU, bool IsTopNode) override;
+  void planRegions(const MachineFunction &MF, const MachineLoopInfo *MLI,
+                   ArrayRef<GCNPlumbRegionPlanner::Region> Regions) override;
   void finalizeSchedule(LiveIntervals &LIS) override;
 };
 
@@ -363,8 +372,7 @@ public:
 
 /// A region's boundaries i.e. a pair of instruction bundle iterators. The lower
 /// boundary is inclusive, the upper boundary is exclusive.
-using RegionBoundaries =
-    std::pair<MachineBasicBlock::iterator, MachineBasicBlock::iterator>;
+using RegionBoundaries = GCNPlumbRegionPlanner::Region;
 
 class GCNScheduleDAGMILive final : public ScheduleDAGMILive {
   friend class GCNSchedStage;

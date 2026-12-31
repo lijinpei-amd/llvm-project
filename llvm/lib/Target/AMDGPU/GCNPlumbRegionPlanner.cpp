@@ -9,10 +9,19 @@
 #include "GCNPlumbRegionPlanner.h"
 #include "GCNSubtarget.h"
 #include "SIInstrInfo.h"
+#include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/CodeGen/MachineLoopInfo.h"
+#include "llvm/CodeGen/MachineRegisterInfo.h"
+#include "llvm/CodeGen/TargetSchedule.h"
 #include "llvm/Support/AMDGPUAsyncStages.h"
+#include "llvm/Support/Debug.h"
+#include "llvm/Support/MathExtras.h"
+#include <queue>
 
 using namespace llvm;
 using namespace llvm::PlumbModel;
+
+#define DEBUG_TYPE "plumb-region-planner"
 
 bool PlumbModel::isDSRead(const MachineInstr &MI) {
   return SIInstrInfo::isDS(MI) && MI.mayLoad() && !MI.mayStore();
@@ -48,6 +57,13 @@ unsigned PlumbModel::getVALUIssueClocks(const MachineInstr &MI,
   return ClocksPerSchedCycle;
 }
 
+unsigned PlumbModel::getLoadedLDSReadLatency(const MachineInstr &MI,
+                                             const SIInstrInfo &TII) {
+  return divideCeil(LDSFIFOSize * getLDSReadServiceClocks(MI, TII) +
+                        LDSReturnLatency,
+                    ClocksPerSchedCycle);
+}
+
 bool PlumbModel::isCopyStage(const MachineInstr &MI, unsigned Opcode) {
   assert(Opcode == AMDGPU::ASYNCMARK || Opcode == AMDGPU::WAIT_ASYNCMARK);
   if (MI.getOpcode() != Opcode)
@@ -61,4 +77,295 @@ bool PlumbModel::isCopyStage(const MachineInstr &MI, unsigned Opcode) {
 bool PlumbModel::isAsyncCopy(const MachineInstr &MI, const SIInstrInfo &TII) {
   return SIInstrInfo::mayWriteLDSThroughDMA(MI) &&
          TII.getAsyncStage(MI) == AMDGPU::AsyncStages::BUFFER_GLOBAL_LOAD;
+}
+
+namespace {
+
+static bool feedsMFMA(const MachineInstr &MI, const MachineRegisterInfo &MRI) {
+  for (const MachineOperand &Def : MI.all_defs())
+    if (Def.getReg().isVirtual() &&
+        any_of(
+            MRI.use_nodbg_instructions(Def.getReg()),
+            [](const MachineInstr &Use) { return SIInstrInfo::isMFMA(Use); }))
+      return true;
+  return false;
+}
+
+/// Estimate issue and MFMA demand in scheduler cycles.
+class LengthBound {
+  const SIInstrInfo &TII;
+  unsigned Issue = 0;
+  unsigned MFMA = 0;
+
+public:
+  explicit LengthBound(const SIInstrInfo &TII) : TII(TII) {}
+
+  void add(const MachineInstr &MI) {
+    if (MI.isMetaInstruction() || MI.isCopy())
+      return;
+    if (SIInstrInfo::isMFMA(MI)) {
+      Issue += 2;
+      MFMA += TII.getSchedModel().computeInstrLatency(&MI);
+    } else if (SIInstrInfo::isVALU(MI, /*AllowLDSDMA=*/false)) {
+      Issue += getVALUIssueClocks(MI, TII) / ClocksPerSchedCycle;
+    } else {
+      Issue += MI.getOpcode() == AMDGPU::S_ADD_U64_PSEUDO ? 2 : 1;
+    }
+  }
+
+  unsigned getIssueCycles() const { return Issue; }
+  unsigned getCycles() const { return std::max(Issue, MFMA); }
+};
+
+/// The loads of one region that are pending at its end.
+struct PendingLoads {
+  static constexpr unsigned Never = std::numeric_limits<unsigned>::max();
+
+  struct Copy {
+    const MachineInstr *MI;
+    /// ASYNCMARKs from the copy to the region end.
+    unsigned Marks;
+    unsigned Deadline = Never;
+  };
+  struct Read {
+    const MachineInstr *MI;
+    unsigned Deadline = Never;
+  };
+
+  SmallVector<Copy, 32> Copies;
+  SmallVector<Read, 32> Reads;
+  /// Registers defined by the reads, with the index of the read.
+  DenseMap<Register, SmallVector<unsigned, 2>> ReadRegs;
+};
+
+/// Find the earliest use along steady-state CFG paths.
+class DeadlineWalk {
+  // Bound the search for distant waits.
+  static constexpr unsigned Horizon = 4096;
+
+  const SIInstrInfo &TII;
+  const MachineLoopInfo *MLI;
+  const unsigned MaxMarks;
+  PendingLoads &Pending;
+
+  struct State {
+    unsigned Cycle;
+    unsigned MBB;
+    unsigned Marks;
+    bool operator>(const State &O) const {
+      return std::tie(Cycle, MBB, Marks) > std::tie(O.Cycle, O.MBB, O.Marks);
+    }
+  };
+  std::priority_queue<State, std::vector<State>, std::greater<State>> Queue;
+  DenseMap<std::pair<unsigned, unsigned>, unsigned> Best;
+
+  void visit(MachineBasicBlock::const_iterator I,
+             MachineBasicBlock::const_iterator E, State &S) {
+    LengthBound Length(TII);
+    for (const MachineInstr &MI : make_range(I, E)) {
+      const unsigned Cycle = S.Cycle + Length.getIssueCycles();
+      if (isCopyStage(MI, AMDGPU::ASYNCMARK)) {
+        S.Marks = std::min(S.Marks + 1, MaxMarks);
+      } else if (isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
+        // WAIT_ASYNCMARK N covers all but the N latest marks.
+        const unsigned N = MI.getOperand(0).getImm();
+        for (PendingLoads::Copy &C : Pending.Copies)
+          if (C.Marks + S.Marks > N)
+            C.Deadline = std::min(C.Deadline, Cycle);
+      } else if (MI.getOpcode() == AMDGPU::S_BARRIER) {
+        for (PendingLoads::Read &R : Pending.Reads)
+          R.Deadline = std::min(R.Deadline, Cycle);
+      }
+      if (!Pending.ReadRegs.empty() && !MI.isDebugInstr())
+        for (const MachineOperand &MO : MI.all_uses())
+          if (auto It = Pending.ReadRegs.find(MO.getReg());
+              It != Pending.ReadRegs.end())
+            for (unsigned R : It->second)
+              Pending.Reads[R].Deadline =
+                  std::min(Pending.Reads[R].Deadline, Cycle);
+      Length.add(MI);
+    }
+    S.Cycle += Length.getCycles();
+  }
+
+  void pushSuccessors(const MachineBasicBlock &MBB, const State &S) {
+    if (S.Cycle > Horizon)
+      return;
+    // Plan for the steady state: stay in the innermost loop.
+    const MachineLoop *L = MLI ? MLI->getLoopFor(&MBB) : nullptr;
+    for (const MachineBasicBlock *Succ : MBB.successors()) {
+      if (L && !L->contains(Succ))
+        continue;
+      auto [It, New] = Best.try_emplace({Succ->getNumber(), S.Marks}, S.Cycle);
+      if (!New && It->second <= S.Cycle)
+        continue;
+      It->second = S.Cycle;
+      Queue.push({S.Cycle, unsigned(Succ->getNumber()), S.Marks});
+    }
+  }
+
+public:
+  DeadlineWalk(const SIInstrInfo &TII, const MachineLoopInfo *MLI,
+               unsigned MaxMarks, PendingLoads &Pending)
+      : TII(TII), MLI(MLI), MaxMarks(MaxMarks), Pending(Pending) {}
+
+  void run(const MachineBasicBlock &MBB,
+           MachineBasicBlock::const_iterator RegionEnd) {
+    State S = {0, unsigned(MBB.getNumber()), 0};
+    visit(RegionEnd, MBB.end(), S);
+    pushSuccessors(MBB, S);
+    while (!Queue.empty()) {
+      S = Queue.top();
+      Queue.pop();
+      if (Best.lookup({S.MBB, S.Marks}) < S.Cycle)
+        continue;
+      const MachineBasicBlock &Next = *MBB.getParent()->getBlockNumbered(S.MBB);
+      visit(Next.begin(), Next.end(), S);
+      pushSuccessors(Next, S);
+    }
+  }
+};
+
+} // namespace
+
+void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
+                                 const MachineLoopInfo *MLI,
+                                 ArrayRef<Region> Regions,
+                                 bool ModelReadExits) {
+  const SIInstrInfo &TII = *MF.getSubtarget<GCNSubtarget>().getInstrInfo();
+  const MachineRegisterInfo &MRI = MF.getRegInfo();
+  DirectLoads.clear();
+  CopyDeadline.clear();
+  ReadExitLatency.clear();
+  ReadSpacing.clear();
+
+  const auto IV =
+      AMDGPU::getIsaVersion(MF.getSubtarget<GCNSubtarget>().getCPU());
+  const auto LgkmZero =
+      AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
+  unsigned MaxMarks = 1;
+  for (const MachineBasicBlock &MBB : MF)
+    for (const MachineInstr &MI : MBB)
+      if (isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK))
+        MaxMarks = std::max<unsigned>(MaxMarks, MI.getOperand(0).getImm() + 1);
+
+  for (auto [Begin, End] : Regions) {
+    if (Begin == End)
+      continue;
+
+    PendingLoads Pending;
+    LengthBound Length(TII);
+    SmallPtrSet<const MachineInstr *, 32> InRegion;
+    bool HasMFMA = false, HasDMA = false, HasMFMARead = false;
+    const MachineInstr *DirectLoad = nullptr;
+    unsigned DrainedReads = 0;
+    for (const MachineInstr &MI : make_range(Begin, End)) {
+      InRegion.insert(&MI);
+      Length.add(MI);
+      HasMFMA |= SIInstrInfo::isMFMA(MI);
+
+      // A wait or barrier in the region already orders the earlier loads.
+      if (isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
+        const unsigned N = MI.getOperand(0).getImm();
+        llvm::erase_if(Pending.Copies, [=](const PendingLoads::Copy &C) {
+          return C.Marks > N;
+        });
+      } else if (isCopyStage(MI, AMDGPU::ASYNCMARK)) {
+        for (PendingLoads::Copy &C : Pending.Copies)
+          ++C.Marks;
+      } else if (MI.getOpcode() == AMDGPU::S_BARRIER) {
+        Pending.Reads.clear();
+        DrainedReads = 0;
+      } else if (MI.getOpcode() == AMDGPU::S_WAITCNT &&
+                 MI.getOperand(0).isImm() &&
+                 MI.getOperand(0).getImm() == LgkmZero) {
+        DrainedReads = Pending.Reads.size();
+      } else if (isAsyncCopy(MI, TII)) {
+        HasDMA = true;
+        Pending.Copies.push_back({&MI, 0});
+      } else if (isDSRead(MI)) {
+        HasMFMARead = HasMFMARead || feedsMFMA(MI, MRI);
+        Pending.Reads.push_back({&MI});
+      } else if (!DirectLoad && SIInstrInfo::isMUBUF(MI) && MI.mayLoad() &&
+                 !MI.mayStore() && !SIInstrInfo::isAtomic(MI) &&
+                 feedsMFMA(MI, MRI)) {
+        DirectLoad = &MI;
+      }
+    }
+    if (DirectLoad && HasMFMARead && HasDMA) {
+      DirectLoads.insert(DirectLoad);
+      LLVM_DEBUG(dbgs() << "PLUMBPLAN mixed inputs "
+                        << printMBBReference(*Begin->getParent()) << '\n');
+    }
+    if (Pending.Copies.empty() && Pending.Reads.empty())
+      continue;
+
+    SmallVector<const MachineInstr *, 32> Prefetches;
+    unsigned Service = 0;
+    for (auto [I, R] : enumerate(Pending.Reads)) {
+      if (I >= DrainedReads)
+        break;
+      bool UsedInRegion = false, LiveOut = false;
+      for (const MachineOperand &MO : R.MI->all_defs()) {
+        if (!MO.getReg().isVirtual())
+          continue;
+        LiveOut |= !MRI.use_nodbg_empty(MO.getReg());
+        UsedInRegion |= any_of(
+            MRI.use_nodbg_instructions(MO.getReg()),
+            [&](const MachineInstr &User) { return InRegion.contains(&User); });
+      }
+      Service += getLDSReadServiceClocks(*R.MI, TII);
+      if (LiveOut && !UsedInRegion)
+        Prefetches.push_back(R.MI);
+    }
+    if (ModelReadExits) {
+      Pending.Reads.erase(Pending.Reads.begin(),
+                          Pending.Reads.begin() + DrainedReads);
+      for (auto [I, R] : enumerate(Pending.Reads))
+        for (const MachineOperand &MO : R.MI->all_defs())
+          if (MO.getReg().isVirtual())
+            Pending.ReadRegs[MO.getReg()].push_back(I);
+    } else {
+      Pending.Reads.clear();
+    }
+
+    const MachineBasicBlock &MBB = *Begin->getParent();
+    if (!Pending.Copies.empty() || !Pending.Reads.empty())
+      DeadlineWalk(TII, MLI, MaxMarks, Pending).run(MBB, End);
+
+    LLVM_DEBUG(dbgs() << "PLUMBPLAN " << MF.getName() << ' '
+                      << printMBBReference(MBB) << " length "
+                      << Length.getCycles() << '\n');
+    for (const PendingLoads::Copy &C : Pending.Copies) {
+      if (C.Deadline == PendingLoads::Never)
+        continue;
+      CopyDeadline[C.MI] = C.Deadline;
+      LLVM_DEBUG(dbgs() << "PLUMBPLAN   copy deadline end+" << C.Deadline
+                        << ": " << *C.MI);
+    }
+    for (const PendingLoads::Read &R : Pending.Reads) {
+      const unsigned Latency = getLoadedLDSReadLatency(*R.MI, TII);
+      if (R.Deadline >= Latency)
+        continue;
+      ReadExitLatency[R.MI] = Latency - R.Deadline;
+      LLVM_DEBUG(dbgs() << "PLUMBPLAN   read exit latency "
+                        << Latency - R.Deadline << ": " << *R.MI);
+    }
+
+    // Share LDS service with the MFMA operands before the drain.
+    if (Prefetches.size() < 2 || !HasMFMA)
+      continue;
+    const unsigned Return = getLoadedLDSReadLatency(*Prefetches.back(), TII);
+    if (Length.getCycles() <= Return)
+      continue;
+    const unsigned Spacing = std::min<unsigned>(
+        divideCeil(Service, Prefetches.size() * ClocksPerSchedCycle),
+        (Length.getCycles() - Return) / (Prefetches.size() - 1));
+    if (Spacing < 2)
+      continue;
+    for (const MachineInstr *MI : Prefetches)
+      ReadSpacing[MI] = Spacing;
+    LLVM_DEBUG(dbgs() << "PLUMBPLAN   prefetch reads " << Prefetches.size()
+                      << " spacing " << Spacing << '\n');
+  }
 }
