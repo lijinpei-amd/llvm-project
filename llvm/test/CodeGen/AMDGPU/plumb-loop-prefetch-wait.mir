@@ -18,21 +18,21 @@
 # RUN: sed 's/"1,8"/"8,8"/' %s > %t.pressure.mir
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
 # RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-lds-read-issue \
-# RUN:   %t.pressure.mir -o %t.out
+# RUN:   -debug-only=plumb-region-planner,machine-scheduler %t.pressure.mir -o %t.out 2>&1 \
+# RUN:   | FileCheck %s --check-prefixes=INSERT,REVERT
 # RUN: FileCheck %s --check-prefix=NONE < %t.out
 # RUN: sed 's/^    S_CBRANCH_SCC1 %bb.3/    S_WAITCNT 49279\n    S_CBRANCH_SCC1 %bb.3/' %t.pressure.mir > %t.explicit.mir
 # RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
 # RUN:   -amdgpu-plumb-region-plan -amdgpu-plumb-lds-read-issue \
 # RUN:   -debug-only=plumb-region-planner,machine-scheduler %t.explicit.mir -o %t.out 2>&1 \
 # RUN:   | FileCheck %s --check-prefix=REVERT --implicit-check-not='inserted LGKM drain'
-# RUN: FileCheck %s --check-prefix=EXPLICIT < %t.out
+# RUN: FileCheck %s --implicit-check-not=S_WAITCNT < %t.out
 
-# Two reads are consumed at the latch and one locally.
+# Two reads are consumed at the latch, one locally. The wait covers all three.
 # CHECK-LABEL: name: prefetch
 # CHECK-COUNT-3: DS_READ_B128
+# CHECK: S_WAITCNT .Lgkmcnt_0
 # CHECK: S_CBRANCH_SCC1
-# EXPLICIT-LABEL: name: prefetch
-# EXPLICIT: S_WAITCNT .Lgkmcnt_0
 # PARTIAL-LABEL: name: prefetch
 # PARTIAL: S_WAITCNT .Lgkmcnt_1
 # NONE-LABEL: name: prefetch
@@ -40,7 +40,9 @@
 # NONE: S_CBRANCH_SCC1
 
 # At eight waves the extra live register tuple forces a pressure rollback.
-# Preserve the explicit wait on rollback.
+# Drop the generated drain on rollback and retain a source-provided drain.
+# INSERT: PLUMBPLAN inserted LGKM drain %bb.1
+# REVERT: PLUMBPLAN   prefetch reads 2 spacing
 # REVERT: Reverting scheduling for region 1
 --- |
   define amdgpu_kernel void @prefetch() #0 { ret void }

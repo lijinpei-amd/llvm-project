@@ -18,6 +18,7 @@
 
 namespace llvm {
 
+class LiveIntervals;
 class MachineFunction;
 class MachineLoopInfo;
 class SIInstrInfo;
@@ -52,7 +53,11 @@ public:
       std::pair<MachineBasicBlock::iterator, MachineBasicBlock::iterator>;
 
   void plan(const MachineFunction &MF, const MachineLoopInfo *MLI,
-            ArrayRef<Region> Regions, bool ModelReadExits);
+            ArrayRef<Region> Regions, bool ModelReadExits, LiveIntervals &LIS);
+
+  /// Keep the drain through retries and remove it only after final rejection.
+  void rejectRegion(Region R);
+  void finalize(LiveIntervals &LIS);
 
   /// The region feeds MFMAs from both buffer loads and staged LDS reads.
   bool hasMixedMFMAInputs(Region R) const {
@@ -78,6 +83,12 @@ public:
   }
 
 private:
+  // The terminating branch stays outside the scheduled region.
+  struct Drain {
+    MachineInstr *Wait;
+    bool Rejected = false;
+  };
+  DenseMap<const MachineInstr *, Drain> Drains;
   DenseSet<const MachineInstr *> DirectLoads;
   DenseMap<const MachineInstr *, unsigned> CopyDeadline;
   DenseMap<const MachineInstr *, unsigned> ReadExitLatency;

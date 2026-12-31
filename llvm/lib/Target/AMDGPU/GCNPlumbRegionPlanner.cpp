@@ -10,6 +10,8 @@
 #include "GCNSubtarget.h"
 #include "SIInstrInfo.h"
 #include "llvm/ADT/SmallPtrSet.h"
+#include "llvm/CodeGen/LiveIntervals.h"
+#include "llvm/CodeGen/MachineInstrBuilder.h"
 #include "llvm/CodeGen/MachineLoopInfo.h"
 #include "llvm/CodeGen/MachineRegisterInfo.h"
 #include "llvm/CodeGen/TargetSchedule.h"
@@ -231,14 +233,70 @@ public:
   }
 };
 
+// A single drain can cover both paths through a loop diamond. Only drain
+// reads consumed by local MFMAs or prefetched for MFMAs at the common latch.
+static bool canDrainPrefetches(const MachineLoopInfo *MLI,
+                               const MachineRegisterInfo &MRI,
+                               const MachineBasicBlock &MBB,
+                               ArrayRef<PendingLoads::Read> Reads,
+                               const SIInstrInfo &TII, unsigned Cycles) {
+  const MachineLoop *Loop = MLI ? MLI->getLoopFor(&MBB) : nullptr;
+  if (Reads.size() < 3 || !Loop || Loop->getHeader() != &MBB ||
+      MBB.succ_size() != 2)
+    return false;
+
+  const MachineBasicBlock *Join = nullptr;
+  for (const MachineBasicBlock *Arm : MBB.successors()) {
+    if (Arm->succ_size() != 1 || !Loop->contains(Arm))
+      return false;
+    const auto *Next = *Arm->succ_begin();
+    if (Join && Next != Join)
+      return false;
+    Join = Next;
+  }
+  if (!Loop->contains(Join) || Join == &MBB || !Join->isSuccessor(&MBB))
+    return false;
+
+  unsigned Prefetches = 0, Return = 0;
+  bool Local = false;
+  for (const auto &R : Reads) {
+    bool UsedHere = false, UsedAtJoin = false;
+    for (const MachineOperand &Def : R.MI->all_defs()) {
+      Register Reg = Def.getReg();
+      if (!Reg.isVirtual())
+        return false;
+      for (const MachineInstr &Use : MRI.use_nodbg_instructions(Reg)) {
+        if (!SIInstrInfo::isMFMA(Use))
+          return false;
+        if (Use.getParent() == &MBB)
+          UsedHere = true;
+        else if (Use.getParent() == Join)
+          UsedAtJoin = true;
+        else
+          return false;
+      }
+    }
+    if (UsedHere == UsedAtJoin)
+      return false;
+    Local |= UsedHere;
+    if (UsedAtJoin) {
+      ++Prefetches;
+      Return = std::max(Return, getLoadedLDSReadLatency(*R.MI, TII));
+    }
+  }
+  // Leave room for the minimum two-cycle prefetch spacing and return.
+  return Local && Prefetches >= 2 && Cycles >= Return + 2 * (Prefetches - 1);
+}
+
 } // namespace
 
 void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
                                  const MachineLoopInfo *MLI,
-                                 ArrayRef<Region> Regions,
-                                 bool ModelReadExits) {
+                                 ArrayRef<Region> Regions, bool ModelReadExits,
+                                 LiveIntervals &LIS) {
   const SIInstrInfo &TII = *MF.getSubtarget<GCNSubtarget>().getInstrInfo();
   const MachineRegisterInfo &MRI = MF.getRegInfo();
+  Drains.clear();
   DirectLoads.clear();
   CopyDeadline.clear();
   ReadExitLatency.clear();
@@ -256,9 +314,11 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
     if (Begin == End)
       continue;
 
+    MachineBasicBlock &MBB = *Begin->getParent();
     PendingLoads Pending;
     LengthBound Length(TII);
     SmallPtrSet<const MachineInstr *, 32> InRegion;
+    bool CanInsertDrain = ModelReadExits;
     bool HasMFMA = false, HasDMA = false, HasMFMARead = false;
     const MachineInstr *DirectLoad = nullptr;
     unsigned DrainedReads = 0;
@@ -266,6 +326,11 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
       InRegion.insert(&MI);
       Length.add(MI);
       HasMFMA |= SIInstrInfo::isMFMA(MI);
+      // Preserve existing waits and avoid draining unrelated LGKM operations.
+      if (MI.getOpcode() == AMDGPU::S_WAITCNT ||
+          MI.getOpcode() == AMDGPU::S_WAITCNT_soft || SIInstrInfo::isSMRD(MI) ||
+          (SIInstrInfo::isDS(MI) && !isDSRead(MI)))
+        CanInsertDrain = false;
 
       // A wait or barrier in the region already orders the earlier loads.
       if (isCopyStage(MI, AMDGPU::WAIT_ASYNCMARK)) {
@@ -303,6 +368,30 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
     if (Pending.Copies.empty() && Pending.Reads.empty())
       continue;
 
+    // Insert before building the DAG so the scheduler sees read-to-wait
+    // latencies. Require spare issue capacity under the MFMA length bound.
+    if (CanInsertDrain && HasDMA && HasMFMA && !DirectLoad &&
+        Length.getCycles() > Length.getIssueCycles() && End != MBB.end() &&
+        End->isConditionalBranch() &&
+        canDrainPrefetches(MLI, MRI, MBB, Pending.Reads, TII,
+                           Length.getCycles())) {
+      auto Pos = End;
+      // Keep a physical condition register copy next to its branch.
+      if (std::prev(Pos)->isCopy() &&
+          std::prev(Pos)->getOperand(0).getReg().isPhysical())
+        --Pos;
+      const unsigned Imm =
+          AMDGPU::encodeLgkmcnt(IV, AMDGPU::getWaitcntBitMask(IV), 0);
+      MachineInstr *Wait =
+          BuildMI(MBB, Pos, DebugLoc(), TII.get(AMDGPU::S_WAITCNT)).addImm(Imm);
+      LIS.InsertMachineInstrInMaps(*Wait);
+      Drains.try_emplace(&*End, Drain{Wait});
+      DrainedReads = Pending.Reads.size();
+      Length.add(*Wait);
+      LLVM_DEBUG(dbgs() << "PLUMBPLAN inserted LGKM drain "
+                        << printMBBReference(MBB) << '\n');
+    }
+
     SmallVector<const MachineInstr *, 32> Prefetches;
     unsigned Service = 0;
     for (auto [I, R] : enumerate(Pending.Reads)) {
@@ -332,7 +421,6 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
       Pending.Reads.clear();
     }
 
-    const MachineBasicBlock &MBB = *Begin->getParent();
     if (!Pending.Copies.empty() || !Pending.Reads.empty())
       DeadlineWalk(TII, MLI, MaxMarks, Pending).run(MBB, End);
 
@@ -371,4 +459,23 @@ void GCNPlumbRegionPlanner::plan(const MachineFunction &MF,
     LLVM_DEBUG(dbgs() << "PLUMBPLAN   prefetch reads " << Prefetches.size()
                       << " spacing " << Spacing << '\n');
   }
+}
+
+void GCNPlumbRegionPlanner::rejectRegion(Region R) {
+  auto [Begin, End] = R;
+  if (Drains.empty() || Begin == End || End == Begin->getParent()->end())
+    return;
+  if (auto It = Drains.find(&*End); It != Drains.end())
+    It->second.Rejected = true;
+}
+
+void GCNPlumbRegionPlanner::finalize(LiveIntervals &LIS) {
+  // The scheduler may still reference the wait until it exits the region.
+  for (auto &[Branch, D] : Drains) {
+    if (!D.Rejected)
+      continue;
+    LIS.RemoveMachineInstrFromMaps(*D.Wait);
+    D.Wait->eraseFromParent();
+  }
+  Drains.clear();
 }

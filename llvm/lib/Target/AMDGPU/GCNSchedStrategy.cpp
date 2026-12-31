@@ -1808,8 +1808,11 @@ bool GCNPlumbSchedStrategy::onRegionRevert(bool ArchExcess) {
   // Even a rejected final attempt may leave a wait between adjacent MIs.
   LDSWaits.truncate(RegionWaitStart);
   if (!ArchExcess || !PlumbPreSchedPressureRelief || PreferVGPRRelief ||
-      !MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() || !usePlumbTCPFIFO())
+      !MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() ||
+      !usePlumbTCPFIFO()) {
+    Planner.rejectRegion({DAG->begin(), DAG->end()});
     return false;
+  }
 
   RetryVGPRRelief = true;
   DEBUG_WITH_TYPE("plumb-pressure-relief",
@@ -2096,10 +2099,11 @@ void GCNPlumbSchedStrategy::planRegions(
     ArrayRef<GCNPlumbRegionPlanner::Region> Regions) {
   const auto &ST = MF.getSubtarget<GCNSubtarget>();
   if (usePlumbRegionPlan() && ST.hasGFX950Insts())
-    Planner.plan(MF, MLI, Regions, PlumbLDSReadIssue);
+    Planner.plan(MF, MLI, Regions, PlumbLDSReadIssue, *Context->LIS);
 }
 
 void GCNPlumbSchedStrategy::finalizeSchedule(LiveIntervals &LIS) {
+  Planner.finalize(LIS);
   if (LDSWaits.empty())
     return;
   const auto &ST = MF->getSubtarget<GCNSubtarget>();
@@ -2623,6 +2627,7 @@ void GCNScheduleDAGMILive::runSchedStages() {
   LLVM_DEBUG(dbgs() << "All regions recorded, starting actual scheduling.\n");
 
   GCNSchedStrategy &S = static_cast<GCNSchedStrategy &>(*SchedImpl);
+  S.planRegions(MF, MLI, Regions);
   if (!Regions.empty()) {
     BBLiveInMap = getRegionLiveInMap();
     if (S.useGCNTrackers())
@@ -2636,8 +2641,6 @@ void GCNScheduleDAGMILive::runSchedStages() {
     LIS->dump();
   }
 #endif
-
-  S.planRegions(MF, MLI, Regions);
 
   while (S.advanceStage()) {
     auto Stage = createSchedStage(S.getCurrentStage());
