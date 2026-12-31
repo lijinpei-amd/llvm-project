@@ -1058,44 +1058,12 @@ static cl::opt<unsigned> PlumbLDSReadSlack(
 
 static cl::opt<bool> PlumbPreSchedPressureRelief(
     "amdgpu-plumb-pre-sched-pressure-relief", cl::Hidden, cl::init(false),
-    cl::desc("Prefer ready VGPR relief in gfx950 Plumb regions whose "
-             "pre-schedule vector pressure exceeds their occupancy budget"));
-
-static cl::opt<bool> KeepMHARegion36Schedule(
-    "amdgpu-keep-mha-bb36-schedule", cl::Hidden, cl::init(false),
-    cl::desc("Keep the full gfx950 Plumb pre-RA schedule of gluon_attn_fwd "
-             "bb.36"));
-
-static cl::opt<bool> PlumbForceMHARelief(
-    "amdgpu-plumb-force-mha-bb33-bb36-pressure-relief", cl::Hidden,
-    cl::init(false),
-    cl::desc("Override the Plumb pre-schedule pressure gate in MHA bb.33 and "
-             "bb.36 (requires -amdgpu-plumb-pre-sched-pressure-relief)"));
+    cl::desc("Prefer VGPR relief for over-budget gfx950 Plumb regions and "
+             "retry FIFO schedules rejected for excess VGPR pressure"));
 
 static cl::opt<unsigned> PlumbReliefMinLiveFixedVGPR(
     "amdgpu-plumb-relief-min-live-fixed-vgpr", cl::Hidden, cl::init(0),
-    cl::desc("Minimum live fixed VGPR pressure for Plumb ready-VGPR relief"));
-
-static cl::opt<bool> PlumbMHABB36IgnoreReliefFloor(
-    "amdgpu-plumb-mha-bb36-ignore-relief-floor", cl::Hidden, cl::init(false),
-    cl::desc("Allow ready-VGPR relief below the live floor in MHA bb.36"));
-
-static cl::opt<bool> PlumbMHABB33DisableRelief(
-    "amdgpu-plumb-mha-bb33-disable-relief", cl::Hidden, cl::init(false),
-    cl::desc("Disable ready-VGPR relief in MHA bb.33"));
-
-// These controls reproduce the selected MHA lowering. Block numbers are not
-// a scheduling criterion outside these opt-in compatibility paths.
-static bool isMHARegion(const MachineBasicBlock &MBB, int Number) {
-  return MBB.getNumber() == Number &&
-         MBB.getParent()->getName() == "gluon_attn_fwd";
-}
-
-static unsigned getPlumbReliefFloor(const MachineBasicBlock &MBB) {
-  if (PlumbMHABB36IgnoreReliefFloor && isMHARegion(MBB, 36))
-    return 0;
-  return PlumbReliefMinLiveFixedVGPR;
-}
+    cl::desc("Minimum live fixed VGPR pressure for first-pass Plumb relief"));
 
 static constexpr unsigned ClocksPerSchedCycle = 4;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
@@ -1112,8 +1080,8 @@ static bool isPlumbSALU(const MachineInstr &MI) {
 class PlumbMHABB33DSReadSpacingMutation final : public ScheduleDAGMutation {
 public:
   void apply(ScheduleDAGInstrs *DAG) override {
-    if (DAG->SUnits.empty() ||
-        !isMHARegion(*DAG->SUnits.front().getInstr()->getParent(), 33))
+    if (DAG->SUnits.empty() || DAG->MF.getName() != "gluon_attn_fwd" ||
+        DAG->SUnits.front().getInstr()->getParent()->getNumber() != 33)
       return;
 
     SUnit *Prev = nullptr;
@@ -1803,36 +1771,43 @@ static bool shouldPreferPlumbVGPRRelief(ScheduleDAGMI &DAG,
 
   bool Excess =
       ArchPeak > ArchBudget || AccPeak > AccBudget || TotalPeak > TotalBudget;
-  const auto &MBB = *Begin->getParent();
-  const bool Disable = PlumbMHABB33DisableRelief && isMHARegion(MBB, 33);
-  const bool Force = PlumbForceMHARelief &&
-                     (isMHARegion(MBB, 33) || isMHARegion(MBB, 36));
-  const bool Enable = !Disable && (Excess || Force);
   DEBUG_WITH_TYPE("plumb-pressure-relief", {
-    dbgs() << DAG.MF.getName() << ":%bb." << MBB.getNumber()
-           << ": waves/EU=" << Waves << " VGPR=" << ArchPeak << '/' << ArchBudget
-           << " AGPR=" << AccPeak << '/' << AccBudget << " combined="
-           << TotalPeak << '/' << TotalBudget << " relief=" << Enable;
-    if (Disable)
-      dbgs() << " disabled=1";
-    else if (Force)
-      dbgs() << " forced=1";
-    dbgs() << '\n';
+    dbgs() << DAG.MF.getName() << ":%bb." << Begin->getParent()->getNumber()
+           << ": waves/EU=" << Waves << " VGPR=" << ArchPeak << '/'
+           << ArchBudget << " AGPR=" << AccPeak << '/' << AccBudget
+           << " combined=" << TotalPeak << '/' << TotalBudget
+           << " relief=" << Excess << '\n';
   });
-  return Enable;
+  return Excess;
+}
+
+bool GCNPlumbSchedStrategy::retryWithVGPRRelief() {
+  if (!PlumbPreSchedPressureRelief || PreferVGPRRelief ||
+      !MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() || !usePlumbTCPFIFO())
+    return false;
+  // Discard waits computed for the rejected instruction order.
+  LDSWaits.truncate(RegionWaitStart);
+  RetryVGPRRelief = true;
+  DEBUG_WITH_TYPE("plumb-pressure-relief",
+                  dbgs() << MF->getName() << ":%bb."
+                         << DAG->begin()->getParent()->getNumber()
+                         << ": retry with VGPR relief\n");
+  return true;
 }
 
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
-  // Plumb only runs the initial scheduling stage, so the region is still in
-  // input order here. Freeze the decision before making any picks.
-  PreferVGPRRelief = PlumbPreSchedPressureRelief && ST.hasGFX950Insts() &&
-                     DAG->getLIS() && DAG->begin() != DAG->end() &&
-                     shouldPreferPlumbVGPRRelief(*DAG, ArchVGPRBankLimit,
-                                                AGPRBankLimit);
+  RegionWaitStart = LDSWaits.size();
+  const bool Retry = std::exchange(RetryVGPRRelief, false);
+  PreferVGPRRelief =
+      Retry ||
+      (PlumbPreSchedPressureRelief && ST.hasGFX950Insts() && DAG->getLIS() &&
+       DAG->begin() != DAG->end() &&
+       shouldPreferPlumbVGPRRelief(*DAG, ArchVGPRBankLimit, AGPRBankLimit));
+  // A rejected schedule needs relief before live pressure reaches the floor.
   VGPRReliefFloor =
-      PreferVGPRRelief ? getPlumbReliefFloor(*DAG->begin()->getParent()) : 0;
+      PreferVGPRRelief && !Retry ? PlumbReliefMinLiveFixedVGPR : 0;
   // The floor needs the bank-aware tracker even when the generic tracker
   // provides the normal candidate pressure deltas.
   if (VGPRReliefFloor && !useGCNTrackers()) {
@@ -2622,9 +2597,9 @@ void GCNScheduleDAGMILive::runSchedStages() {
     if (!Stage->initGCNSchedStage())
       continue;
 
-    for (auto Region : Regions) {
-      RegionBegin = Region.first;
-      RegionEnd = Region.second;
+    while (Stage->getRegionIdx() < Regions.size()) {
+      unsigned RegionIdx = Stage->getRegionIdx();
+      std::tie(RegionBegin, RegionEnd) = Regions[RegionIdx];
       // Setup for scheduling the region and check whether it should be skipped.
       if (!Stage->initGCNRegion()) {
         Stage->advanceRegion();
@@ -2633,7 +2608,6 @@ void GCNScheduleDAGMILive::runSchedStages() {
       }
 
       if (S.useGCNTrackers()) {
-        const unsigned RegionIdx = Stage->getRegionIdx();
         S.getDownwardTracker().reset(MRI, LiveIns[RegionIdx]);
         S.getUpwardTracker().reset(
             MRI, RegionLiveOuts.getLiveRegsForRegionIdx(RegionIdx));
@@ -2641,8 +2615,13 @@ void GCNScheduleDAGMILive::runSchedStages() {
 
       ScheduleDAGMILive::schedule();
       Stage->finalizeGCNRegion();
-      Stage->advanceRegion();
       exitRegion();
+      if (Stage->revertedForVGPRs() && S.retryWithVGPRRelief()) {
+        RegionsWithExcessRP.reset(RegionIdx);
+        RegionsWithHighRP.reset(RegionIdx);
+        continue;
+      }
+      Stage->advanceRegion();
     }
 
     Stage->finalizeGCNSchedStage();
@@ -3029,6 +3008,7 @@ void PreRARematStage::finalizeGCNRegion() {
 }
 
 void GCNSchedStage::checkScheduling() {
+  RevertedForVGPRs = false;
   // The maximum number of arch VGPR on non-unified register file, or the
   // maximum VGPR + AGPR in the unified register file case.
   unsigned MaxVGPRs = ST.getMaxNumVGPRs(MF);
@@ -3113,16 +3093,16 @@ void GCNSchedStage::checkScheduling() {
   }
   unsigned MaxSGPRs = ST.getMaxNumSGPRs(MF);
 
-  bool BankExcess = AVGPRBanking
-                        ? BankedArchVGPRPeak > ArchVGPRBankLimit ||
-                              BankedAGPRPeak > AGPRBankLimit
-                        : PressureAfter.getArchVGPRNum() > MaxArchVGPRs ||
-                              PressureAfter.getAGPRNum() > MaxArchVGPRs;
+  bool ArchExcess = AVGPRBanking
+                        ? BankedArchVGPRPeak > ArchVGPRBankLimit
+                        : PressureAfter.getArchVGPRNum() > MaxArchVGPRs;
+  bool AccExcess = AVGPRBanking ? BankedAGPRPeak > AGPRBankLimit
+                                : PressureAfter.getAGPRNum() > MaxArchVGPRs;
 
   unsigned VGPRNum = AVGPRBanking && UnifiedVGPRFile
                          ? BankedUnifiedPeak
                          : PressureAfter.getVGPRNum(UnifiedVGPRFile);
-  if (VGPRNum > MaxVGPRs || BankExcess ||
+  if (VGPRNum > MaxVGPRs || ArchExcess || AccExcess ||
       PressureAfter.getSGPRNum() > MaxSGPRs) {
     DAG.RegionsWithHighRP[RegionIdx] = true;
     DAG.RegionsWithExcessRP[RegionIdx] = true;
@@ -3131,6 +3111,7 @@ void GCNSchedStage::checkScheduling() {
   // Revert if this region's schedule would cause a drop in occupancy or
   // spilling.
   if (shouldRevertScheduling(WavesAfter)) {
+    RevertedForVGPRs = ArchExcess;
     modifyRegionSchedule(RegionIdx, Unsched);
     std::tie(DAG.RegionBegin, DAG.RegionEnd) = DAG.Regions[RegionIdx];
   } else {
@@ -3346,23 +3327,8 @@ bool PreRARematStage::shouldRevertScheduling(unsigned WavesAfter) {
          mayCauseSpilling(WavesAfter);
 }
 
-bool GCNPlumbSchedStrategy::shouldKeepInitialSchedule(
-    MachineBasicBlock::iterator Begin, MachineBasicBlock::iterator End) const {
-  if (!KeepMHARegion36Schedule)
-    return false;
-  const auto &MBB = *Begin->getParent();
-  if (!MBB.getParent()->getSubtarget<GCNSubtarget>().hasGFX950Insts() ||
-      !isMHARegion(MBB, 36) || Begin != MBB.begin() ||
-      End != MBB.getFirstTerminator())
-    return false;
-  LLVM_DEBUG(dbgs() << "Keeping the proposed schedule for gluon_attn_fwd bb.36\n");
-  return true;
-}
-
 bool ILPInitialScheduleStage::shouldRevertScheduling(unsigned WavesAfter) {
-  const auto &[Begin, End] = DAG.Regions[RegionIdx];
-  return shouldRevertInitialSchedule(WavesAfter) &&
-         !S.shouldKeepInitialSchedule(Begin, End);
+  return shouldRevertInitialSchedule(WavesAfter);
 }
 
 bool MemoryClauseInitialScheduleStage::shouldRevertScheduling(

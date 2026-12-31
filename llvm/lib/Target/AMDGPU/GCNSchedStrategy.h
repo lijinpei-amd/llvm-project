@@ -203,10 +203,7 @@ public:
   virtual void addPreIGLPMutations(ScheduleDAGMI &DAG) const {}
   virtual void addPostIGLPMutations(ScheduleDAGMI &DAG) const {}
 
-  virtual bool shouldKeepInitialSchedule(MachineBasicBlock::iterator Begin,
-                                         MachineBasicBlock::iterator End) const {
-    return false;
-  }
+  virtual bool retryWithVGPRRelief() { return false; }
 
   virtual void finalizeSchedule(LiveIntervals &LIS) {}
 
@@ -266,6 +263,8 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
   bool PlaceLDSWaits = false;
   bool PreferVGPRRelief = false;
+  bool RetryVGPRRelief = false;
+  size_t RegionWaitStart = 0;
   unsigned VGPRReliefFloor = 0;
   SmallVector<unsigned> LGKMCycles;
   DenseMap<const SUnit *, unsigned> ReadIndex;
@@ -292,8 +291,7 @@ public:
                   unsigned NumRegionInstrs) override;
   void addPreIGLPMutations(ScheduleDAGMI &DAG) const override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
-  bool shouldKeepInitialSchedule(MachineBasicBlock::iterator Begin,
-                                 MachineBasicBlock::iterator End) const override;
+  bool retryWithVGPRRelief() override;
   void schedNode(SUnit *SU, bool IsTopNode) override;
   void finalizeSchedule(LiveIntervals &LIS) override;
 };
@@ -491,6 +489,7 @@ protected:
 
   // RP after scheduling the current region.
   GCNRegPressure PressureAfter;
+  bool RevertedForVGPRs = false;
 
   std::vector<std::unique_ptr<ScheduleDAGMutation>> SavedMutations;
 
@@ -516,6 +515,7 @@ public:
 
   // Check result of scheduling.
   void checkScheduling();
+  bool revertedForVGPRs() const { return RevertedForVGPRs; }
 
   // computes the given schedule virtual execution time in clocks
   ScheduleMetrics getScheduleMetrics(const std::vector<SUnit> &InputSchedule);
