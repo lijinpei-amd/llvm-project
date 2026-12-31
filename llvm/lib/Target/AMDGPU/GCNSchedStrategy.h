@@ -14,9 +14,11 @@
 #define LLVM_LIB_TARGET_AMDGPU_GCNSCHEDSTRATEGY_H
 
 #include "AMDGPUMFMAToAGPR.h"
+#include "GCNPlumbRegionPlanner.h"
 #include "GCNRegPressure.h"
 #include "GCNRematStrategy.h"
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLFunctionalExtras.h"
 #include "llvm/CodeGen/MachineBasicBlock.h"
 #include "llvm/CodeGen/MachineBlockFrequencyInfo.h"
 #include "llvm/CodeGen/MachineInstr.h"
@@ -67,10 +69,15 @@ protected:
 
   SUnit *pickNodeBidirectional(bool &IsTopNode, bool &PickedPending);
 
+  SUnit *pickNodeImpl(bool &IsTopNode,
+                      function_ref<SUnit *(SUnit *)> RewriteTopPick,
+                      function_ref<SUnit *()> PreferTopPick = nullptr);
+  SUnit *takeReadyPick(SUnit *SU);
   void pickNodeFromQueue(SchedBoundary &Zone, const CandPolicy &ZonePolicy,
                          const RegPressureTracker &RPTracker,
                          SchedCandidate &Cand, bool &IsPending,
-                         bool IsBottomUp, bool ReadyNowOnly = false);
+                         bool IsBottomUp, bool ReadyNowOnly = false,
+                         function_ref<bool(SUnit *)> Filter = nullptr);
 
   void initCandidate(SchedCandidate &Cand, SUnit *SU, bool AtTop,
                      const RegPressureTracker &RPTracker,
@@ -253,6 +260,9 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   GCNHazardRecognizer *CoExecHazard = nullptr;
   PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
   bool PlaceLDSWaits = false;
+  bool PreferReadyMFMA = false;
+  bool FillLDSGaps = false;
+  unsigned DSReadIssueCycles = 1;
   SmallVector<unsigned> LGKMCycles;
   DenseMap<const SUnit *, unsigned> ReadIndex;
   SmallVector<LDSWaitSlot> WaitSlots;
@@ -261,6 +271,7 @@ class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
   unsigned NextFreeCycle = 0;
   MachineInstr *LastMI = nullptr;
 
+  void advanceToPlumbBufferSlot(SUnit *SU);
   void placeLDSWait(SUnit *SU);
 
 protected:
@@ -270,6 +281,7 @@ protected:
 public:
   GCNPlumbSchedStrategy(const MachineSchedContext *C);
 
+  SUnit *pickNode(bool &IsTopNode) override;
   void initialize(ScheduleDAGMI *DAG) override;
   void initPolicy(MachineBasicBlock::iterator Begin,
                   MachineBasicBlock::iterator End,

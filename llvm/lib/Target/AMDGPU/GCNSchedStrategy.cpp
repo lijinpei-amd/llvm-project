@@ -45,6 +45,7 @@
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Support/ErrorHandling.h"
 #include <limits>
+#include <vector>
 
 #define DEBUG_TYPE "machine-scheduler"
 #define DEBUG_TYPE_STALL_RETRY "plumb-sched-retry"
@@ -478,7 +479,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
                                          const CandPolicy &ZonePolicy,
                                          const RegPressureTracker &RPTracker,
                                          SchedCandidate &Cand, bool &IsPending,
-                                         bool IsBottomUp, bool ReadyNowOnly) {
+                                         bool IsBottomUp, bool ReadyNowOnly,
+                                         function_ref<bool(SUnit *)> Filter) {
   const SIRegisterInfo *SRI = static_cast<const SIRegisterInfo *>(TRI);
   ArrayRef<unsigned> Pressure = RPTracker.getRegSetPressureAtPos();
   unsigned SGPRPressure = 0;
@@ -502,7 +504,8 @@ void GCNSchedStrategy::pickNodeFromQueue(SchedBoundary &Zone,
   LLVM_DEBUG(dbgs() << "Available Q:\n");
   ReadyQueue &AQ = Zone.Available;
   for (SUnit *SU : AQ) {
-    if (ReadyNowOnly && SU->TopReadyCycle > Zone.getCurrCycle())
+    if ((ReadyNowOnly && SU->TopReadyCycle > Zone.getCurrCycle()) ||
+        (Filter && !Filter(SU)))
       continue;
 
     SchedCandidate TryCand(ZonePolicy);
@@ -648,9 +651,15 @@ SUnit *GCNSchedStrategy::pickNodeBidirectional(bool &IsTopNode,
   return Cand.SU;
 }
 
-// This function is mostly cut and pasted from
-// GenericScheduler::pickNode()
 SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
+  return pickNodeImpl(IsTopNode, nullptr);
+}
+
+// This function is mostly cut and pasted from GenericScheduler::pickNode().
+SUnit *
+GCNSchedStrategy::pickNodeImpl(bool &IsTopNode,
+                               function_ref<SUnit *(SUnit *)> RewriteTopPick,
+                               function_ref<SUnit *()> PreferTopPick) {
   if (DAG->top() == DAG->bottom()) {
     assert(Top.Available.empty() && Top.Pending.empty() &&
            Bot.Available.empty() && Bot.Pending.empty() && "ReadyQ garbage");
@@ -667,6 +676,11 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
       SU =
           pickOnlyChoice(CLOpts.scheduler_pending_queue_limit, Top, SchedModel);
       unsigned Cycle = Top.getCurrCycle();
+      if (PreferTopPick)
+        if (SUnit *Preferred = PreferTopPick()) {
+          IsTopNode = true;
+          return takeReadyPick(Preferred);
+        }
       // pickOnlyChoice() moved every node with a hazard to Pending, but under a
       // buffered model Available can hold nodes that wait for an operand.
       if (FillStall && llvm::none_of(Top.Available, [Cycle](const SUnit *Node) {
@@ -737,6 +751,10 @@ SUnit *GCNSchedStrategy::pickNode(bool &IsTopNode) {
     Zone.releasePending();
   }
 
+  return takeReadyPick(IsTopNode && RewriteTopPick ? RewriteTopPick(SU) : SU);
+}
+
+SUnit *GCNSchedStrategy::takeReadyPick(SUnit *SU) {
   if (SU->isTopReady())
     Top.removeReady(SU);
   if (SU->isBottomReady())
@@ -922,10 +940,39 @@ bool GCNMaxILPSchedStrategy::tryCandidate(SchedCandidate &Cand,
 
 namespace {
 
+static cl::opt<bool>
+    PlumbLoopReady("amdgpu-plumb-loop-ready", cl::Hidden, cl::init(false),
+                   cl::desc("Prefer ready MFMAs in self-loops"));
+
+static cl::opt<bool> PlumbBufferFirstVMEMSlot(
+    "amdgpu-plumb-buffer-first-vmem-slot", cl::Hidden, cl::init(false),
+    cl::desc("After a gfx950 Plumb buffer load co-issues at the first VMEM "
+             "slot, skip to the first MFMA slot and close the shadow"));
+
 static cl::opt<bool> PlumbLDSReadIssue(
     "amdgpu-plumb-lds-read-issue", cl::Hidden, cl::init(false),
     cl::desc("Model gfx950 LDS read issue and prefer LDS reads after VALU in "
              "Plumb"));
+
+static cl::opt<bool> PlumbLDSReadTwoCycleIssue(
+    "amdgpu-plumb-lds-read-two-cycle-issue", cl::Hidden, cl::init(false),
+    cl::desc("Model DS reads as occupying two Plumb issue cycles on gfx950"));
+
+static cl::opt<bool> PlumbLDSReadThreeCycleIssue(
+    "amdgpu-plumb-lds-read-three-cycle-issue", cl::Hidden, cl::init(false),
+    cl::desc("Model DS reads as occupying three Plumb issue cycles on gfx950"));
+
+static unsigned getPlumbDSIssueCycles() {
+  return PlumbLDSReadThreeCycleIssue ? 3 : PlumbLDSReadTwoCycleIssue ? 2 : 1;
+}
+
+static cl::opt<bool> PlumbLDSNoIssuePreference(
+    "amdgpu-plumb-lds-no-issue-preference", cl::Hidden, cl::init(false),
+    cl::desc("Disable LDS issue preferences without changing issue hazards"));
+
+static cl::opt<bool> PlumbLDSSALUFiller(
+    "amdgpu-plumb-lds-salu-filler", cl::Hidden, cl::init(false),
+    cl::desc("Try a ready scalar ALU between consecutive Plumb LDS reads"));
 
 static cl::opt<bool> PlumbLDSDMAIssue(
     "amdgpu-plumb-lds-dma-issue", cl::Hidden, cl::init(false),
@@ -946,11 +993,14 @@ static cl::opt<unsigned> PlumbLDSReadSlack(
     cl::desc("Keep gfx950 LDS reads inside MFMA issue windows in Plumb while "
              "the first dependent MFMA is at least this many MFMAs away"));
 
-static constexpr unsigned ClocksPerSchedCycle = 4;
+using PlumbModel::ClocksPerSchedCycle;
 static constexpr unsigned LDSWaitCycles = 64 / ClocksPerSchedCycle;
 
-static bool isDSRead(const MachineInstr &MI) {
-  return SIInstrInfo::isDS(MI) && MI.mayLoad() && !MI.mayStore();
+using PlumbModel::isDSRead;
+
+static bool isPlumbSALU(const MachineInstr &MI) {
+  return MI.getOpcode() != AMDGPU::ATOMIC_FENCE &&
+         MI.getOpcode() != AMDGPU::ASYNCMARK && SIInstrInfo::isHWSALU(MI);
 }
 
 class PlumbLDSDMALatencyMutation : public ScheduleDAGMutation {
@@ -1015,11 +1065,8 @@ public:
 namespace llvm {
 
 class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
-  static constexpr unsigned ClockCyclesPerSchedCycle = 4;
   static constexpr unsigned VALUToLDSGap = 8;
-  static constexpr unsigned LDSReturnLatency = 35;
   static constexpr unsigned MaxReadsInFlight = 6;
-  static constexpr unsigned LDSFIFOSize = 4; // One wave per SIMD.
 
   struct ReadTiming {
     unsigned ServiceStart;
@@ -1034,36 +1081,13 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   unsigned MFMAReadReady = 0;
   unsigned LDSFree = 0;
   unsigned PreferredReads = 0;
+  const SUnit *LastIssued = nullptr;
+  SUnit *DeferredRead = nullptr;
+  unsigned DeferredCycle = 0;
   unsigned WindowEnd = 0;
   unsigned NumIssuedMFMAs = 0;
   SmallVector<const SUnit *> MFMAs;
   DenseMap<const SUnit *, unsigned> FirstMFMAUser;
-
-  static unsigned getReadServiceCycles(StringRef Opcode) {
-    if (Opcode.contains("B128") || Opcode.contains("READ2_B64") ||
-        Opcode.contains("READ2ST64_B64"))
-      return 16;
-    if (Opcode.contains("B96"))
-      return 12;
-    if (Opcode.contains("B64") || Opcode.contains("READ2_B32") ||
-        Opcode.contains("READ2ST64_B32"))
-      return 8;
-    if (Opcode.contains("B16") || Opcode.contains("I16") ||
-        Opcode.contains("U16"))
-      return 2;
-    if (Opcode.contains("B8") || Opcode.contains("I8") || Opcode.contains("U8"))
-      return 1;
-    return 4;
-  }
-
-  static unsigned getVALUIssueCycles(StringRef Opcode) {
-    if (Opcode.starts_with("V_EXP_") || Opcode.starts_with("V_LOG_") ||
-        Opcode.starts_with("V_RCP_") || Opcode.starts_with("V_RSQ_") ||
-        Opcode.starts_with("V_SQRT_") || Opcode.contains("PERMLANE") ||
-        Opcode.starts_with("V_MUL_LO_U32") || Opcode.starts_with("V_MAD_U64"))
-      return 8;
-    return ClockCyclesPerSchedCycle;
-  }
 
   bool canIssueRead(unsigned AtCycle) const {
     if (AtCycle < std::max(VALUReadReady, MFMAReadReady))
@@ -1073,7 +1097,7 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
                MaxReadsInFlight &&
            llvm::count_if(
                Reads, [=](ReadTiming R) { return R.ServiceStart > AtCycle; }) <
-               LDSFIFOSize;
+               PlumbModel::LDSFIFOSize;
   }
 
   void findFirstMFMAUsers(const ScheduleDAGMI &DAG) {
@@ -1112,9 +1136,8 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
         It->second < NumIssuedMFMAs + PlumbLDSReadSlack)
       return false;
     const SUnit *Next = MFMAs[NumIssuedMFMAs];
-    return Next->NumPredsLeft ||
-           Next->TopReadyCycle * ClockCyclesPerSchedCycle <=
-               AtCycle + ClockCyclesPerSchedCycle;
+    return Next->NumPredsLeft || Next->TopReadyCycle * ClocksPerSchedCycle <=
+                                     AtCycle + ClocksPerSchedCycle;
   }
 
 public:
@@ -1122,16 +1145,30 @@ public:
                               const GCNHazardRecognizer &CoExecHazard,
                               const ScheduleDAGMI &DAG)
       : TII(TII), CoExecHazard(CoExecHazard) {
-    MaxLookAhead = divideCeil(LDSReturnLatency + 16, ClockCyclesPerSchedCycle);
+    MaxLookAhead =
+        divideCeil(PlumbModel::LDSReturnLatency + 16, ClocksPerSchedCycle);
     if (PlumbLDSReadSlack)
       findFirstMFMAUsers(DAG);
   }
 
-  bool prefersRead() const { return PreferredReads != 0; }
+  bool prefersRead() const {
+    return !PlumbLDSNoIssuePreference && PreferredReads;
+  }
+
+  const SUnit *getLastIssued() const { return LastIssued; }
+
+  void deferRead(SUnit *SU, unsigned NextCycle) {
+    DeferredRead = SU;
+    DeferredCycle = NextCycle;
+  }
+
+  std::pair<SUnit *, unsigned> takeDeferredRead() {
+    return {std::exchange(DeferredRead, nullptr), DeferredCycle};
+  }
 
   HazardType getHazardType(SUnit *SU, int Stalls) override {
     assert(Stalls >= 0 && "Plumb schedules top down");
-    unsigned AtCycle = Cycle + Stalls * ClockCyclesPerSchedCycle;
+    unsigned AtCycle = Cycle + Stalls * ClocksPerSchedCycle;
     const MachineInstr &MI = *SU->getInstr();
     if (PlumbLDSDMAIssue && MI.mayLoad() &&
         SIInstrInfo::mayWriteLDSThroughDMA(MI))
@@ -1145,10 +1182,11 @@ public:
 
   void EmitInstruction(SUnit *SU) override {
     const MachineInstr &MI = *SU->getInstr();
+    LastIssued = SU;
     if (isDSRead(MI)) {
       unsigned Start = std::max(Cycle, LDSFree);
-      LDSFree = Start + getReadServiceCycles(TII.getName(MI.getOpcode()));
-      Reads.push_back({Start, LDSFree + LDSReturnLatency});
+      LDSFree = Start + PlumbModel::getLDSReadServiceClocks(MI, TII);
+      Reads.push_back({Start, LDSFree + PlumbModel::LDSReturnLatency});
       if (PreferredReads)
         --PreferredReads;
       return;
@@ -1161,10 +1199,10 @@ public:
         (MI.isCopy() && AMDGPU::classifyFlavor(MI, TII) ==
                             AMDGPU::InstructionFlavor::SingleCycleVALU);
     if (!IsMFMA && IsVALU) {
-      VALUReadReady = Cycle + getVALUIssueCycles(TII.getName(MI.getOpcode())) +
-                      VALUToLDSGap;
+      VALUReadReady =
+          Cycle + PlumbModel::getVALUIssueClocks(MI, TII) + VALUToLDSGap;
       if (CoExecHazard.emittedUnpackedVALU())
-        VALUReadReady += ClockCyclesPerSchedCycle;
+        VALUReadReady += ClocksPerSchedCycle;
       PreferredReads = 2;
       return;
     }
@@ -1174,20 +1212,22 @@ public:
       PreferredReads = 0;
     if (IsMFMA) {
       MFMAReadReady = Cycle + 8;
-      WindowEnd = Cycle + SU->Latency * ClockCyclesPerSchedCycle;
+      WindowEnd = Cycle + SU->Latency * ClocksPerSchedCycle;
       ++NumIssuedMFMAs;
     }
   }
 
   void AdvanceCycle() override {
-    Cycle += ClockCyclesPerSchedCycle;
+    Cycle += ClocksPerSchedCycle;
     llvm::erase_if(Reads, [&](ReadTiming R) { return R.DataReady <= Cycle; });
   }
 
   void Reset() override {
     Reads.clear();
     Cycle = VALUReadReady = MFMAReadReady = LDSFree = PreferredReads = 0;
-    WindowEnd = NumIssuedMFMAs = 0;
+    LastIssued = nullptr;
+    DeferredRead = nullptr;
+    DeferredCycle = WindowEnd = NumIssuedMFMAs = 0;
   }
 };
 
@@ -1202,10 +1242,14 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
 void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
   GCNSchedStrategy::initialize(DAG);
   const auto &ST = DAG->MF.getSubtarget<GCNSubtarget>();
+  DSReadIssueCycles = getPlumbDSIssueCycles();
+  PreferReadyMFMA = PlumbLoopReady;
+  FillLDSGaps = PlumbLDSSALUFiller;
   CoExecHazard = nullptr;
   if (GCNHazardRecognizer::supportsCoExecWindowModel(ST)) {
     auto Recognizer = std::make_unique<GCNHazardRecognizer>(
         DAG->MF, GCNHazardRecognizer::OperatingMode::Plumb);
+    Recognizer->setPlumbBufferFirstVMEMSlot(PlumbBufferFirstVMEMSlot);
     CoExecHazard = Recognizer.get();
     Top.HazardRec = std::move(Recognizer);
   }
@@ -1250,6 +1294,21 @@ void GCNPlumbSchedStrategy::addPostIGLPMutations(ScheduleDAGMI &DAG) const {
   DAG.addMutation(std::make_unique<PlumbLDSDMALatencyMutation>());
 }
 
+void GCNPlumbSchedStrategy::advanceToPlumbBufferSlot(SUnit *SU) {
+  if (!CoExecHazard || !CoExecHazard->needsPlumbBufferSlot(*SU->getInstr()))
+    return;
+
+  // A buffered pick can pass the slot check before its DAG operands are
+  // ready. Check again at the cycle when it can actually issue.
+  if (SU->TopReadyCycle > Top.getCurrCycle())
+    Top.bumpCycle(SU->TopReadyCycle);
+  while (Top.checkHazard(SU)) {
+    LLVM_DEBUG(dbgs() << "PLUMB buffer recheck c" << Top.getCurrCycle() << ' '
+                      << *SU << '\n');
+    Top.bumpCycle(Top.getCurrCycle() + 1);
+  }
+}
+
 void GCNPlumbSchedStrategy::placeLDSWait(SUnit *SU) {
   MachineInstr *MI = SU->getInstr();
   unsigned Cycle = std::max(Top.getCurrCycle(), SU->TopReadyCycle);
@@ -1275,6 +1334,9 @@ void GCNPlumbSchedStrategy::placeLDSWait(SUnit *SU) {
       WaitSlots.erase(Slot);
     } else {
       Top.bumpCycle(++Cycle);
+      // The inserted wait may consume the buffer load's only VMEM slot.
+      advanceToPlumbBufferSlot(SU);
+      Cycle = Top.getCurrCycle();
     }
     while (NumNeeded < Wait.NumIssued &&
            LGKMCycles[NumNeeded] + LDSWaitCycles <= Wait.Cycle)
@@ -1294,13 +1356,110 @@ void GCNPlumbSchedStrategy::placeLDSWait(SUnit *SU) {
   LastMI = MI;
 }
 
+SUnit *GCNPlumbSchedStrategy::pickNode(bool &IsTopNode) {
+  auto CanIssue = [&](SUnit *SU) {
+    return !SU->isScheduled && SU->isTopReady() &&
+           SU->TopReadyCycle <= Top.getCurrCycle() && !Top.checkHazard(SU);
+  };
+  auto FindReadyMFMA = [&]() -> SUnit * {
+    for (ReadyQueue *Q : {&Top.Available, &Top.Pending})
+      for (SUnit *SU : *Q)
+        if (SIInstrInfo::isMFMA(*SU->getInstr()) && CanIssue(SU)) {
+          DEBUG_WITH_TYPE("plumb-ready-mfma",
+                          dbgs() << "PLUMBMMA pick bb."
+                                 << SU->getInstr()->getParent()->getNumber()
+                                 << " cycle=" << Top.getCurrCycle() << " ready="
+                                 << SU->TopReadyCycle << ' ' << *SU << '\n');
+          return SU;
+        }
+    return nullptr;
+  };
+  function_ref<SUnit *()> PreferTopPick;
+  if (PreferReadyMFMA &&
+      DAG->begin()->getParent()->isSuccessor(DAG->begin()->getParent()))
+    PreferTopPick = FindReadyMFMA;
+
+  if (!FillLDSGaps || !LDSReadHazard || !RegionPolicy.OnlyTopDown ||
+      SchedModel->getIssueWidth() != 1)
+    return pickNodeImpl(IsTopNode, nullptr, PreferTopPick);
+
+  auto [Read, ExpectedCycle] = LDSReadHazard->takeDeferredRead();
+  if (Read && ExpectedCycle == Top.getCurrCycle() && CanIssue(Read)) {
+    if (PreferTopPick)
+      if (SUnit *MFMA = PreferTopPick()) {
+        IsTopNode = true;
+        return takeReadyPick(MFMA);
+      }
+    DEBUG_WITH_TYPE("plumb-lds-filler", dbgs() << "PLUMBFILL resume c"
+                    << Top.getCurrCycle() << ' ' << *Read << '\n');
+    IsTopNode = true;
+    return takeReadyPick(Read);
+  }
+  DEBUG_WITH_TYPE("plumb-lds-filler", if (Read) {
+    dbgs() << "PLUMBFILL abandon c" << Top.getCurrCycle() << ' ' << *Read
+           << '\n';
+  });
+
+  return pickNodeImpl(
+      IsTopNode,
+      [&](SUnit *Pick) -> SUnit * {
+        const SUnit *Last = LDSReadHazard->getLastIssued();
+        if (!Last || !isDSRead(*Last->getInstr()) ||
+            !isDSRead(*Pick->getInstr()) || !CanIssue(Pick))
+          return Pick;
+
+        CandPolicy NoPolicy;
+        SchedCandidate Filler(NoPolicy);
+        bool Pending;
+        pickNodeFromQueue(
+            Top, NoPolicy, DAG->getTopRPTracker(), Filler, Pending,
+            /*IsBottomUp=*/false, /*ReadyNowOnly=*/true, [&](SUnit *SU) {
+              const MachineInstr &MI = *SU->getInstr();
+              return MI.getOpcode() != AMDGPU::S_ADD_U64_PSEUDO &&
+                     isPlumbSALU(MI) && CanIssue(SU) &&
+                     SchedModel->getNumMicroOps(&MI) == 1;
+            });
+        if (!Filler.isValid() || Filler.RPDelta.Excess.getUnitInc() > 0)
+          return Pick;
+
+        unsigned Cycle = Top.getCurrCycle();
+        LDSReadHazard->deferRead(Pick, Cycle + 1);
+        DEBUG_WITH_TYPE("plumb-lds-filler",
+                        dbgs() << "PLUMBFILL insert c" << Cycle << ' ' << *Last
+                               << ' ' << *Filler.SU << ' ' << *Pick << '\n');
+        return Filler.SU;
+      },
+      PreferTopPick);
+}
+
 void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
+  if (IsTopNode)
+    advanceToPlumbBufferSlot(SU);
   if (PlaceLDSWaits)
     placeLDSWait(SU);
   GCNSchedStrategy::schedNode(SU, IsTopNode);
-  if (CoExecHazard && CoExecHazard->emittedUnpackedVALU()) {
-    ++SU->TopReadyCycle;
-    Top.bumpCycle(Top.getCurrCycle() + 1);
+  const MachineInstr &MI = *SU->getInstr();
+  if (DSReadIssueCycles > 1 && IsTopNode && isDSRead(MI) &&
+      MF->getSubtarget<GCNSubtarget>().hasGFX950Insts() &&
+      SchedModel->getIssueWidth() == 1 &&
+      SchedModel->getNumMicroOps(&MI) == 1) {
+    Top.bumpCycle(Top.getCurrCycle() + DSReadIssueCycles - 1);
+    DEBUG_WITH_TYPE("plumb-ds-issue",
+                    dbgs() << "PLUMBDS bb." << MI.getParent()->getNumber()
+                           << ' ' << *SU << " issue=" << SU->TopReadyCycle
+                           << " next=" << Top.getCurrCycle() << '\n');
+  }
+  if (CoExecHazard) {
+    if (CoExecHazard->emittedUnpackedVALU()) {
+      ++SU->TopReadyCycle;
+      Top.bumpCycle(Top.getCurrCycle() + 1);
+    }
+    if (unsigned Skip = CoExecHazard->closePlumbBufferShadow(*SU->getInstr())) {
+      unsigned Cycle = Top.getCurrCycle();
+      LLVM_DEBUG(dbgs() << "PLUMB buffer shadow bump " << Cycle << " -> "
+                        << Cycle + Skip << '\n');
+      Top.bumpCycle(Cycle + Skip);
+    }
   }
   NextFreeCycle = Top.getCurrCycle();
   if (CoExecHazard)

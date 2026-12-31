@@ -1,0 +1,119 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -verify-machineinstrs -debug-only=machine-scheduler,gcn-hazard-recognizer \
+# RUN:   -filetype=null %s 2>&1 | FileCheck %s --check-prefix=DEFAULT
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-buffer-first-vmem-slot -verify-machineinstrs \
+# RUN:   -debug-only=machine-scheduler,gcn-hazard-recognizer,gcn-hazard-recognizer-verbose \
+# RUN:   -filetype=null %s 2>&1 | FileCheck %s --check-prefix=FIRST
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
+# RUN:   -verify-machineinstrs %s -o %t.off
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-max-ilp \
+# RUN:   -amdgpu-plumb-buffer-first-vmem-slot -verify-machineinstrs %s -o %t.on
+# RUN: diff %t.off %t.on
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-buffer-first-vmem-slot -amdgpu-plumb-lds-wait-slots \
+# RUN:   -verify-machineinstrs -debug-only=machine-scheduler,gcn-hazard-recognizer,gcn-hazard-recognizer-verbose \
+# RUN:   -filetype=null %s 2>&1 | FileCheck %s --check-prefix=WAIT
+
+# Both loads overwrite MFMA input registers, so the MFMA issues first. The
+# first load issues at stage 2 in both runs. With the option enabled, the next
+# load issues outside the shadow at cycle 4, not in stage 3 (no jump) or at
+# cycle 8 (jump to the end of the window).
+# DEFAULT-LABEL: PreRA hazard recognizer: close_shadow
+# DEFAULT: Stage 2{{.*}}Emit [VMEM]: $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# DEFAULT: Stage 3{{.*}}Emit [VMEM]: $vgpr1 = BUFFER_LOAD_DWORD_OFFEN
+# FIRST-LABEL: PreRA hazard recognizer: close_shadow
+# FIRST: Stage 2{{.*}}Emit [VMEM]: $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# FIRST: {{^ *}}Emit [VMEM]: $vgpr1 = BUFFER_LOAD_DWORD_OFFEN
+# FIRST-NEXT: {{.*}}Max MOps 1 at cycle 4
+---
+name: close_shadow
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0_vgpr1_vgpr2_vgpr3, $sgpr0_sgpr1_sgpr2_sgpr3, $mode, $exec
+    %m:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 $vgpr0_vgpr1_vgpr2_vgpr3, $vgpr0_vgpr1_vgpr2_vgpr3, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr0 = BUFFER_LOAD_DWORD_OFFEN $vgpr2, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    $vgpr1 = BUFFER_LOAD_DWORD_OFFEN $vgpr2, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 4, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    S_ENDPGM 0, implicit %m, implicit $vgpr0, implicit $vgpr1
+...
+
+# The option also closes the shadow for buffer-to-LDS DMA. The scheduling
+# groups order the MFMA before the copy.
+# FIRST-LABEL: PreRA hazard recognizer: close_dma_shadow
+# FIRST: Stage 2{{.*}}Emit {{.*}}BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC
+# FIRST: Scheduling SU({{[0-9]+}}) SCHED_GROUP_BARRIER 2048, 1, 0
+# FIRST: Ready @4c
+# FIRST: {{^ *}}Emit [SALU]: SCHED_GROUP_BARRIER 2048, 1, 0
+---
+name: close_dma_shadow
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $asyncmarker, $mode, $exec
+    %m:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 undef %a:vreg_128_align2, undef %a, 0, 0, 0, 0, implicit $mode, implicit $exec
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    SCHED_GROUP_BARRIER 8, 1, 0
+    SCHED_GROUP_BARRIER 2048, 1, 0
+    S_ENDPGM 0, implicit %m
+...
+
+# The buffered pick can pass the hazard check at stage 2, but its SMEM offset
+# is only ready at stage 4. Recheck after advancing to operand readiness, and
+# wait out the shadow instead of issuing at stage 4.
+# DEFAULT-LABEL: PreRA hazard recognizer: recheck_buffer_readiness
+# DEFAULT: Stage 4{{.*}}Emit [VMEM]: $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# FIRST-LABEL: PreRA hazard recognizer: recheck_buffer_readiness
+# FIRST: Scheduling SU({{[0-9]+}}) $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# FIRST: Scheduler AdvanceCycle: stage 2->3
+# FIRST: Buffer load missed first VMEM slot 2 at stage 4
+# FIRST: CoExec window complete:
+# FIRST: {{^ *}}Emit [VMEM]: $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# FIRST-NEXT: {{.*}}Max MOps 1 at cycle 9
+---
+name: recheck_buffer_readiness
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0_vgpr1_vgpr2_vgpr3, $sgpr0_sgpr1_sgpr2_sgpr3, $sgpr4_sgpr5, $mode, $exec
+    %offset:sreg_32_xm0_xexec = S_LOAD_DWORD_IMM $sgpr4_sgpr5, 0, 0 :: (load (s32), addrspace 4)
+    %m:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 $vgpr0_vgpr1_vgpr2_vgpr3, $vgpr0_vgpr1_vgpr2_vgpr3, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr0 = BUFFER_LOAD_DWORD_OFFEN $vgpr2, $sgpr0_sgpr1_sgpr2_sgpr3, %offset, 0, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    S_ENDPGM 0, implicit %m, implicit $vgpr0
+...
+
+# The dependence chain delays the MFMA to cycle 14. The DS result first becomes
+# ready at stage 2 (cycle 16), but there's no earlier slot for its soft wait.
+# The wait advances the buffer load past stage 2, so it must wait out the shadow.
+# WAIT-LABEL: PreRA hazard recognizer: recheck_buffer_after_wait
+# WAIT: Scheduling SU({{[0-9]+}}) $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# WAIT: Buffer load missed first VMEM slot 2 at stage 3
+# WAIT: CoExec window complete:
+# WAIT: PLUMBWAIT new @16 count 0 user @22
+# WAIT: {{^ *}}Emit [VMEM]: $vgpr0 = BUFFER_LOAD_DWORD_OFFEN
+# WAIT-NEXT: {{.*}}Max MOps 1 at cycle 22
+---
+name: recheck_buffer_after_wait
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0_vgpr1_vgpr2_vgpr3, $sgpr0_sgpr1_sgpr2_sgpr3, $mode, $exec
+    %addr:vgpr_32 = DS_READ_B32_gfx9 $vgpr2, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    $vgpr1 = V_MOV_B32_e32 $vgpr1, implicit $exec
+    %m:areg_128_align2 = V_MFMA_F32_16X16X32_F16_e64 $vgpr0_vgpr1_vgpr2_vgpr3, $vgpr0_vgpr1_vgpr2_vgpr3, 0, 0, 0, 0, implicit $mode, implicit $exec
+    $vgpr0 = BUFFER_LOAD_DWORD_OFFEN %addr, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    S_ENDPGM 0, implicit %m, implicit $vgpr0
+...
