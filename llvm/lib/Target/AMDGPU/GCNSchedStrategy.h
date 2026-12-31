@@ -41,6 +41,7 @@ class SIRegisterInfo;
 class GCNSubtarget;
 class GCNSchedStage;
 class GCNHazardRecognizer;
+class PlumbLDSReadHazardRecognizer;
 
 enum class GCNSchedStageID : unsigned {
   OccInitialSchedule = 0,
@@ -195,6 +196,8 @@ public:
 
   virtual void addPostIGLPMutations(ScheduleDAGMI &DAG) const {}
 
+  virtual void finalizeSchedule(LiveIntervals &LIS) {}
+
   unsigned getTargetOccupancy() { return TargetOccupancy; }
 
   void setTargetOccupancy(unsigned Occ) { TargetOccupancy = Occ; }
@@ -235,7 +238,31 @@ public:
 };
 
 class GCNPlumbSchedStrategy final : public GCNSchedStrategy {
+  struct LDSWaitSlot {
+    unsigned Cycle;
+    size_t NumIssued;
+    MachineInstr *After;
+    MachineInstr *Before;
+  };
+  struct LDSWait {
+    MachineInstr *After;
+    MachineInstr *Before;
+    size_t Count;
+  };
+
   GCNHazardRecognizer *CoExecHazard = nullptr;
+  PlumbLDSReadHazardRecognizer *LDSReadHazard = nullptr;
+  bool PlaceLDSWaits = false;
+  SmallVector<unsigned> LGKMCycles;
+  DenseMap<const SUnit *, unsigned> ReadIndex;
+  SmallVector<LDSWaitSlot> WaitSlots;
+  SmallVector<LDSWait> LDSWaits;
+  unsigned NumWaited = 0;
+  unsigned NextFreeCycle = 0;
+  MachineInstr *LastMI = nullptr;
+
+  void placeLDSWait(SUnit *SU);
+
 protected:
   bool tryCandidate(SchedCandidate &Cand, SchedCandidate &TryCand,
                     SchedBoundary *Zone) const override;
@@ -249,6 +276,7 @@ public:
                   unsigned NumRegionInstrs) override;
   void addPostIGLPMutations(ScheduleDAGMI &DAG) const override;
   void schedNode(SUnit *SU, bool IsTopNode) override;
+  void finalizeSchedule(LiveIntervals &LIS) override;
 };
 
 /// The goal of this scheduling strategy is to maximize memory clause for a
