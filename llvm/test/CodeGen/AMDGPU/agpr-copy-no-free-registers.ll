@@ -710,12 +710,12 @@ define amdgpu_kernel void @introduced_copy_to_sgpr(i64 %arg, i32 %arg1, i32 %arg
 ; GFX90A-NEXT:    s_and_b64 s[0:1], exec, s[0:1]
 ; GFX90A-NEXT:    s_branch .LBB3_2
 ; GFX90A-NEXT:  .LBB3_1: ; in Loop: Header=BB3_2 Depth=1
-; GFX90A-NEXT:    s_branch .LBB3_9
+; GFX90A-NEXT:    s_branch .LBB3_10
 ; GFX90A-NEXT:  .LBB3_2: ; %bb9
 ; GFX90A-NEXT:    ; =>This Loop Header: Depth=1
 ; GFX90A-NEXT:    ; Child Loop BB3_5 Depth 2
 ; GFX90A-NEXT:    s_mov_b64 vcc, s[0:1]
-; GFX90A-NEXT:    s_cbranch_vccz .LBB3_9
+; GFX90A-NEXT:    s_cbranch_vccz .LBB3_10
 ; GFX90A-NEXT:  ; %bb.3: ; %bb14
 ; GFX90A-NEXT:    ; in Loop: Header=BB3_2 Depth=1
 ; GFX90A-NEXT:    s_load_dwordx2 s[20:21], s[18:19], 0x0
@@ -771,6 +771,8 @@ define amdgpu_kernel void @introduced_copy_to_sgpr(i64 %arg, i32 %arg1, i32 %arg
 ; GFX90A-NEXT:    v_cvt_f32_f16_e32 v16, v16
 ; GFX90A-NEXT:    v_cvt_f32_f16_sdwa v19, v15 dst_sel:DWORD dst_unused:UNUSED_PAD src0_sel:WORD_1
 ; GFX90A-NEXT:    v_cvt_f32_f16_e32 v18, v15
+; GFX90A-NEXT:    .p2align 3
+; GFX90A-NEXT:  ; %bb.8: ; in Loop: Header=BB3_5 Depth=2
 ; GFX90A-NEXT:    v_pk_add_f32 v[20:21], v[0:1], v[10:11]
 ; GFX90A-NEXT:    v_pk_add_f32 v[22:23], v[10:11], 0 op_sel_hi:[1,0]
 ; GFX90A-NEXT:    v_pk_add_f32 v[12:13], v[16:17], v[12:13]
@@ -780,16 +782,16 @@ define amdgpu_kernel void @introduced_copy_to_sgpr(i64 %arg, i32 %arg1, i32 %arg
 ; GFX90A-NEXT:    v_pk_add_f32 v[6:7], v[6:7], v[12:13]
 ; GFX90A-NEXT:    v_pk_add_f32 v[8:9], v[8:9], v[10:11]
 ; GFX90A-NEXT:    s_branch .LBB3_4
-; GFX90A-NEXT:  ; %bb.8:
-; GFX90A-NEXT:    s_cbranch_execnz .LBB3_10
-; GFX90A-NEXT:  .LBB3_9: ; %bb12
+; GFX90A-NEXT:  ; %bb.9:
+; GFX90A-NEXT:    s_cbranch_execnz .LBB3_11
+; GFX90A-NEXT:  .LBB3_10: ; %bb12
 ; GFX90A-NEXT:    ; in Loop: Header=BB3_2 Depth=1
 ; GFX90A-NEXT:    s_add_u32 s4, s4, s8
 ; GFX90A-NEXT:    s_addc_u32 s5, s5, 0
 ; GFX90A-NEXT:    s_add_u32 s12, s12, s14
 ; GFX90A-NEXT:    s_addc_u32 s13, s13, s15
 ; GFX90A-NEXT:    s_branch .LBB3_2
-; GFX90A-NEXT:  .LBB3_10: ; %DummyReturnBlock
+; GFX90A-NEXT:  .LBB3_11: ; %DummyReturnBlock
 ; GFX90A-NEXT:    s_endpgm
 bb:
   %i = load volatile i16, ptr addrspace(4) poison, align 2

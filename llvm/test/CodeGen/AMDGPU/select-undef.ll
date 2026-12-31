@@ -699,6 +699,9 @@ define amdgpu_kernel void @undef_v16bf16(ptr addrspace(3) %ptr, i1 %cond) {
 ; GCN-NEXT:    ; =>This Inner Loop Header: Depth=1
 ; GCN-NEXT:    ds_read_b128 v[8:11], v0
 ; GCN-NEXT:    s_waitcnt lgkmcnt(0)
+; GCN-NEXT:    .p2align 3
+; GCN-NEXT:  ; %bb.2: ; %loop
+; GCN-NEXT:    ; in Loop: Header=BB21_1 Depth=1
 ; GCN-NEXT:    v_pk_add_u16 v7, v11, v7
 ; GCN-NEXT:    v_pk_add_u16 v6, v10, v6
 ; GCN-NEXT:    v_pk_add_u16 v5, v9, v5
@@ -709,7 +712,7 @@ define amdgpu_kernel void @undef_v16bf16(ptr addrspace(3) %ptr, i1 %cond) {
 ; GCN-NEXT:    v_pk_add_u16 v0, v8, v0
 ; GCN-NEXT:    s_mov_b64 vcc, vcc
 ; GCN-NEXT:    s_cbranch_vccnz .LBB21_1
-; GCN-NEXT:  ; %bb.2: ; %ret
+; GCN-NEXT:  ; %bb.3: ; %ret
 ; GCN-NEXT:    ds_write_b128 v0, v[4:7]
 ; GCN-NEXT:    ds_write_b128 v0, v[0:3]
 ; GCN-NEXT:    s_endpgm

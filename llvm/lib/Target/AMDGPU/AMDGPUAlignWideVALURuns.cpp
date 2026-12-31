@@ -40,7 +40,7 @@ static cl::opt<unsigned> MinRunLength(
     "amdgpu-align-wide-valu-runs-min",
     cl::desc("Minimum number of consecutive full-rate 8-byte VALU "
              "instructions in a loop to align to 8 bytes (0 disables)"),
-    cl::init(16), cl::Hidden);
+    cl::init(8), cl::Hidden);
 
 namespace {
 
