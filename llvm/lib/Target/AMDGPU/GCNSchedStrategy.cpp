@@ -2057,6 +2057,8 @@ void GCNPlumbSchedStrategy::schedNode(SUnit *SU, bool IsTopNode) {
 }
 
 void GCNPlumbSchedStrategy::finalizeSchedule(LiveIntervals &LIS) {
+  if (LDSWaits.empty())
+    return;
   const auto &ST = MF->getSubtarget<GCNSubtarget>();
   AMDGPU::IsaVersion IV = AMDGPU::getIsaVersion(ST.getCPU());
   DenseMap<MachineInstr *, MachineInstr *> Inserted;
