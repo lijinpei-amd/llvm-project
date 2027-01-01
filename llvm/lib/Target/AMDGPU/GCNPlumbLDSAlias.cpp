@@ -30,7 +30,7 @@ struct Iterations {
 static std::optional<Iterations> getIterations(Loop &L) {
   BasicBlock *Preheader = L.getLoopPreheader();
   BasicBlock *Latch = L.getLoopLatch();
-  if (!Preheader || !Latch || Latch == L.getHeader() || !L.isInnermost())
+  if (!Preheader || !Latch || !L.isInnermost())
     return std::nullopt;
   auto *Br = dyn_cast<CondBrInst>(Latch->getTerminator());
   if (!Br || Br->getSuccessor(1) != L.getHeader() ||
@@ -243,7 +243,10 @@ static bool inferForHeader(Loop &L, Iterations Range, unsigned Threads,
   for (Access &A : Accesses)
     if (!A.decompose(L, DL, Base, Limit))
       return false;
-  auto *Array = dyn_cast<ArrayType>(Base->getValueType());
+  Type *Ty = Base->getValueType();
+  if (auto *STy = dyn_cast<StructType>(Ty); STy && STy->getNumElements() == 1)
+    Ty = STy->getElementType(0);
+  auto *Array = dyn_cast<ArrayType>(Ty);
   if (!Array || !Array->getElementType()->isIntegerTy(8))
     return false;
   if (Base->isDeclaration()) {

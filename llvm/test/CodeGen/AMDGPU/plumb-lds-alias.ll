@@ -5,12 +5,17 @@
 ; RUN: opt -S -passes=amdgpu-codegenprepare -mtriple=amdgpu9.50-amd-amdhsa -misched=gcn-plumb %s | FileCheck %s --implicit-check-not="!noalias" --check-prefix=OFF
 ; RUN: opt -S -passes=amdgpu-codegenprepare -mtriple=amdgpu9.50-amd-amdhsa -misched=gcn-plumb -amdgpu-plumb-region-plan -amdgpu-plumb-vmem-tcp-fifo=false %s | FileCheck %s --implicit-check-not="!noalias" --check-prefix=OFF
 
+%lds.t = type { [4096 x i8] }
+
 @lds = external addrspace(3) global [0 x i8], align 16
+@lds_struct = internal addrspace(3) global %lds.t poison, align 16
 
 ;.
 ; CHECK: @lds = external addrspace(3) global [0 x i8], align 16
+; CHECK: @lds_struct = internal addrspace(3) global %lds.t poison, align 16
 ;.
 ; OFF: @lds = external addrspace(3) global [0 x i8], align 16
+; OFF: @lds_struct = internal addrspace(3) global %lds.t poison, align 16
 ;.
 define amdgpu_kernel void @ring(ptr addrspace(8) %src, ptr addrspace(1) %out, i1 %cond) "amdgpu-flat-work-group-size"="128,128" !reqd_work_group_size !0 {
 ; CHECK-LABEL: define amdgpu_kernel void @ring(
@@ -128,6 +133,93 @@ exit:
   ret void
 }
 
+define amdgpu_kernel void @self_loop_struct(ptr addrspace(8) %src, ptr addrspace(1) %out) "amdgpu-flat-work-group-size"="128,128" !reqd_work_group_size !0 {
+; CHECK-LABEL: define amdgpu_kernel void @self_loop_struct(
+; CHECK-SAME: ptr addrspace(8) [[SRC:%.*]], ptr addrspace(1) [[OUT:%.*]]) #[[ATTR0]] !reqd_work_group_size [[META0]] {
+; CHECK-NEXT:  [[ENTRY:.*]]:
+; CHECK-NEXT:    [[X:%.*]] = call i32 @llvm.amdgcn.workitem.id.x()
+; CHECK-NEXT:    [[WAVE:%.*]] = lshr i32 [[X]], 6
+; CHECK-NEXT:    [[OFFSET:%.*]] = shl i32 [[WAVE]], 10
+; CHECK-NEXT:    br label %[[HEADER:.*]]
+; CHECK:       [[HEADER]]:
+; CHECK-NEXT:    [[IV:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[NEXT:%.*]], %[[HEADER]] ]
+; CHECK-NEXT:    call void @llvm.experimental.noalias.scope.decl(metadata [[META7:![0-9]+]])
+; CHECK-NEXT:    call void @llvm.amdgcn.wait.asyncmark(i16 0, i32 0)
+; CHECK-NEXT:    call void @llvm.amdgcn.s.barrier()
+; CHECK-NEXT:    [[SLOT:%.*]] = and i32 [[IV]], 1
+; CHECK-NEXT:    [[BASE:%.*]] = shl i32 [[SLOT]], 11
+; CHECK-NEXT:    [[PAGE:%.*]] = getelementptr i8, ptr addrspace(3) @lds_struct, i32 [[BASE]]
+; CHECK-NEXT:    [[DST:%.*]] = getelementptr i8, ptr addrspace(3) [[PAGE]], i32 [[OFFSET]]
+; CHECK-NEXT:    call void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) [[SRC]], ptr addrspace(3) [[DST]], i32 16, i32 0, i32 0, i32 0, i32 0), !alias.scope [[META7]]
+; CHECK-NEXT:    call void @llvm.amdgcn.asyncmark(i32 0)
+; CHECK-NEXT:    [[OTHER:%.*]] = xor i32 [[BASE]], 2048
+; CHECK-NEXT:    [[READ:%.*]] = getelementptr i8, ptr addrspace(3) @lds_struct, i32 [[OTHER]]
+; CHECK-NEXT:    [[SAFE:%.*]] = load i32, ptr addrspace(3) [[READ]], align 4, !noalias [[META7]]
+; CHECK-NEXT:    [[TR:%.*]] = call <4 x bfloat> @llvm.amdgcn.ds.read.tr16.b64.v4bf16(ptr addrspace(3) [[READ]]), !noalias [[META7]]
+; CHECK-NEXT:    store i32 [[SAFE]], ptr addrspace(1) [[OUT]], align 4
+; CHECK-NEXT:    [[NEXT]] = add i32 [[IV]], 1
+; CHECK-NEXT:    [[DONE:%.*]] = icmp eq i32 [[NEXT]], 4
+; CHECK-NEXT:    br i1 [[DONE]], label %[[EXIT:.*]], label %[[HEADER]]
+; CHECK:       [[EXIT]]:
+; CHECK-NEXT:    ret void
+;
+; OFF-LABEL: define amdgpu_kernel void @self_loop_struct(
+; OFF-SAME: ptr addrspace(8) [[SRC:%.*]], ptr addrspace(1) [[OUT:%.*]]) #[[ATTR0]] !reqd_work_group_size [[META0]] {
+; OFF-NEXT:  [[ENTRY:.*]]:
+; OFF-NEXT:    [[X:%.*]] = call i32 @llvm.amdgcn.workitem.id.x()
+; OFF-NEXT:    [[WAVE:%.*]] = lshr i32 [[X]], 6
+; OFF-NEXT:    [[OFFSET:%.*]] = shl i32 [[WAVE]], 10
+; OFF-NEXT:    br label %[[HEADER:.*]]
+; OFF:       [[HEADER]]:
+; OFF-NEXT:    [[IV:%.*]] = phi i32 [ 0, %[[ENTRY]] ], [ [[NEXT:%.*]], %[[HEADER]] ]
+; OFF-NEXT:    call void @llvm.amdgcn.wait.asyncmark(i16 0, i32 0)
+; OFF-NEXT:    call void @llvm.amdgcn.s.barrier()
+; OFF-NEXT:    [[SLOT:%.*]] = and i32 [[IV]], 1
+; OFF-NEXT:    [[BASE:%.*]] = shl i32 [[SLOT]], 11
+; OFF-NEXT:    [[PAGE:%.*]] = getelementptr i8, ptr addrspace(3) @lds_struct, i32 [[BASE]]
+; OFF-NEXT:    [[DST:%.*]] = getelementptr i8, ptr addrspace(3) [[PAGE]], i32 [[OFFSET]]
+; OFF-NEXT:    call void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) [[SRC]], ptr addrspace(3) [[DST]], i32 16, i32 0, i32 0, i32 0, i32 0)
+; OFF-NEXT:    call void @llvm.amdgcn.asyncmark(i32 0)
+; OFF-NEXT:    [[OTHER:%.*]] = xor i32 [[BASE]], 2048
+; OFF-NEXT:    [[READ:%.*]] = getelementptr i8, ptr addrspace(3) @lds_struct, i32 [[OTHER]]
+; OFF-NEXT:    [[SAFE:%.*]] = load i32, ptr addrspace(3) [[READ]], align 4
+; OFF-NEXT:    [[TR:%.*]] = call <4 x bfloat> @llvm.amdgcn.ds.read.tr16.b64.v4bf16(ptr addrspace(3) [[READ]])
+; OFF-NEXT:    store i32 [[SAFE]], ptr addrspace(1) [[OUT]], align 4
+; OFF-NEXT:    [[NEXT]] = add i32 [[IV]], 1
+; OFF-NEXT:    [[DONE:%.*]] = icmp eq i32 [[NEXT]], 4
+; OFF-NEXT:    br i1 [[DONE]], label %[[EXIT:.*]], label %[[HEADER]]
+; OFF:       [[EXIT]]:
+; OFF-NEXT:    ret void
+;
+entry:
+  %x = call i32 @llvm.amdgcn.workitem.id.x()
+  %wave = lshr i32 %x, 6
+  %offset = shl i32 %wave, 10
+  br label %header
+
+header:
+  %iv = phi i32 [ 0, %entry ], [ %next, %header ]
+  call void @llvm.amdgcn.wait.asyncmark(i16 0, i32 0)
+  call void @llvm.amdgcn.s.barrier()
+  %slot = and i32 %iv, 1
+  %base = shl i32 %slot, 11
+  %page = getelementptr i8, ptr addrspace(3) @lds_struct, i32 %base
+  %dst = getelementptr i8, ptr addrspace(3) %page, i32 %offset
+  call void @llvm.amdgcn.raw.ptr.buffer.load.async.lds(ptr addrspace(8) %src, ptr addrspace(3) %dst, i32 16, i32 0, i32 0, i32 0, i32 0)
+  call void @llvm.amdgcn.asyncmark(i32 0)
+  %other = xor i32 %base, 2048
+  %read = getelementptr i8, ptr addrspace(3) @lds_struct, i32 %other
+  %safe = load i32, ptr addrspace(3) %read, align 4
+  %tr = call <4 x bfloat> @llvm.amdgcn.ds.read.tr16.b64.v4bf16(ptr addrspace(3) %read)
+  store i32 %safe, ptr addrspace(1) %out
+  %next = add i32 %iv, 1
+  %done = icmp eq i32 %next, 4
+  br i1 %done, label %exit, label %header
+
+exit:
+  ret void
+}
+
 !0 = !{i32 128, i32 1, i32 1}
 !1 = !{!2}
 !2 = distinct !{!2, !3}
@@ -155,6 +247,9 @@ exit:
 ; CHECK: [[META4]] = !{[[META5:![0-9]+]], [[META2]]}
 ; CHECK: [[META5]] = distinct !{[[META5]], [[META6:![0-9]+]]}
 ; CHECK: [[META6]] = distinct !{[[META6]], i1 false}
+; CHECK: [[META7]] = !{[[META8:![0-9]+]]}
+; CHECK: [[META8]] = distinct !{[[META8]], [[META9:![0-9]+]], !"amdg.LDSRing.dma"}
+; CHECK: [[META9]] = distinct !{[[META9]], i1 false, !"amdg.LDSRing.loop"}
 ;.
 ; OFF: [[META0]] = !{i32 128, i32 1, i32 1}
 ; OFF: [[META1]] = !{[[META2:![0-9]+]]}
