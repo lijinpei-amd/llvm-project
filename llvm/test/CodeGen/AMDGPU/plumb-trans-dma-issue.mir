@@ -1,0 +1,193 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -amdgpu-plumb-lds-read-issue -amdgpu-plumb-lds-dma-issue \
+# RUN:   -amdgpu-plumb-vmem-tcp-fifo -debug-only=machine-scheduler,plumb-vmem-tcp-fifo \
+# RUN:   -o /dev/null %s 2>&1 | FileCheck %s
+
+# CHECK-LABEL: trans_dma_loop:%bb.1
+# CHECK: TCPFIFO bb.1 SU(0) bytes=1024 issue=0 entry=0 return=264
+# CHECK: TCPFIFO bb.1 SU(1) bytes=1024 issue=1 entry=16 return=280
+# CHECK: TCPFIFO bb.1 SU(2) bytes=1024 issue=2 entry=32 return=296
+# CHECK: Scheduling SU(10) {{.*}}V_EXP_F32_e32
+# CHECK: Max MOps 1 at cycle 15
+# CHECK: Scheduling SU(3) {{.*}}BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC
+# CHECK: TCPFIFO bb.1 SU(3) bytes=1024 issue=17 entry=48 return=312
+# CHECK: Max MOps 1 at cycle 17
+# CHECK: Scheduling SU(11) {{.*}}V_EXP_F32_e32
+
+---
+name: trans_dma_loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    %0:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %1:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %2:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %3:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %4:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %5:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %6:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %7:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %8:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %9:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %0, implicit %1, implicit %2, implicit %3, implicit %4, implicit %5, implicit %6, implicit %7, implicit %8, implicit %9
+...
+
+# CHECK-LABEL: trans_dma_non_loop:%bb.0
+# CHECK: TCPFIFO bb.0 SU(0) bytes=1024 issue=0 entry=0 return=264
+# CHECK: TCPFIFO bb.0 SU(1) bytes=1024 issue=1 entry=16 return=280
+# CHECK: TCPFIFO bb.0 SU(2) bytes=1024 issue=2 entry=32 return=296
+# CHECK: Scheduling SU(13) {{.*}}V_EXP_F32_e32
+# CHECK: Max MOps 1 at cycle 21
+# CHECK: Scheduling SU(3) {{.*}}BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC
+# CHECK: TCPFIFO bb.0 SU(3) bytes=1024 issue=25 entry=48 return=312
+# CHECK: Max MOps 1 at cycle 25
+
+---
+name: trans_dma_non_loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    %0:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %1:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %2:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %3:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %4:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %5:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %6:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %7:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %8:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %9:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %0, implicit %1, implicit %2, implicit %3, implicit %4, implicit %5, implicit %6, implicit %7, implicit %8, implicit %9
+...
+
+# CHECK-LABEL: valu_dma_gap_in_loop:%bb.1
+# CHECK: Scheduling SU(0) {{.*}}V_MOV_B32_e32
+# CHECK: Max MOps 1 at cycle 0
+# CHECK: hazard: SU(1) reported by HazardRec
+# CHECK: Scheduling SU(1) {{.*}}BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC
+# CHECK: Max MOps 1 at cycle 3
+
+---
+name: valu_dma_gap_in_loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    %0:vgpr_32 = V_MOV_B32_e32 $vgpr0, implicit $exec
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC %0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %1:vgpr_32 = V_EXP_F32_e32 %0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %1
+...
+
+# CHECK-LABEL: mfma_dma_gap_in_loop:%bb.1
+# CHECK: Scheduling SU(0) {{.*}}V_MOV_B32_e32
+# CHECK: Max MOps 1 at cycle 0
+# CHECK: Scheduling SU(1) {{.*}}S_MOV_B32
+# CHECK: Max MOps 1 at cycle 1
+# CHECK: Scheduling SU(2) {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK: Max MOps 1 at cycle 2
+# CHECK: hazard: SU(3) reported by HazardRec
+# CHECK: Scheduling SU(3) {{.*}}BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC
+# CHECK: Max MOps 1 at cycle 4
+
+---
+name: mfma_dma_gap_in_loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    %0:vgpr_32 = V_MOV_B32_e32 $vgpr0, implicit $exec
+    %3:sgpr_32 = S_MOV_B32 1, implicit %0
+    %1:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, 0, 0, 0, 0, implicit $mode, implicit $exec, implicit %3
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC %0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %2:vgpr_32 = V_EXP_F32_e32 %1.sub0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %2
+...
+
+# CHECK-LABEL: trans_ds_read_gap_in_loop:%bb.1
+# CHECK: Scheduling SU(0) {{.*}}V_MOV_B32_e32
+# CHECK: Max MOps 1 at cycle 0
+# CHECK: Scheduling SU(3) {{.*}}V_EXP_F32_e32
+# CHECK: Max MOps 1 at cycle 1
+# CHECK: Scheduling SU(1) {{.*}}BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC
+# CHECK: Max MOps 1 at cycle 3
+# CHECK: hazard: SU(2) reported by HazardRec
+# CHECK: Scheduling SU(2) {{.*}}DS_READ_B32_gfx9
+# CHECK: Max MOps 1 at cycle 5
+
+---
+name: trans_ds_read_gap_in_loop
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    %0:vgpr_32 = V_MOV_B32_e32 $vgpr0, implicit $exec
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC %0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %1:vgpr_32 = DS_READ_B32_gfx9 %0, 0, 0, implicit $exec :: (load (s32), addrspace 3)
+    %2:vgpr_32 = V_EXP_F32_e32 %0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %1, implicit %2
+...
+
+# CHECK-LABEL: trans_dma_direct_vmem:%bb.1
+# CHECK: Scheduling SU(13) {{.*}}V_EXP_F32_e32
+# CHECK: Scheduling SU(3) {{.*}}BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC
+
+---
+name: trans_dma_direct_vmem
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    BUFFER_LOAD_DWORDX4_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s128), addrspace 8), (store (s2048), addrspace 3)
+    %0:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %1:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %2:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %3:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %4:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %5:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %6:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %7:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %8:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %9:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    %10:vgpr_32 = BUFFER_LOAD_DWORD_OFFEN $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec :: (load (s32), addrspace 8)
+    S_BRANCH %bb.1, implicit %0, implicit %1, implicit %2, implicit %3, implicit %4, implicit %5, implicit %6, implicit %7, implicit %8, implicit %9, implicit %10
+...

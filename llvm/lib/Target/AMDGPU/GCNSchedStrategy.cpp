@@ -1639,6 +1639,8 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   SmallVector<ReadTiming, MaxReadsInFlight> Reads;
   unsigned Cycle = 0;
   unsigned VALUReadReady = 0;
+  unsigned VALUDMAReady = 0;
+  bool SeparateTRANS = false;
   unsigned MFMAReadReady = 0;
   unsigned LDSFree = 0;
   unsigned PreferredReads = 0;
@@ -1662,7 +1664,7 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   }
 
   void findFirstMFMAUsers(const ScheduleDAGMI &DAG) {
-    MFMAs = orderPlumbMFMAs<const SUnit>(DAG, hasPlumbTRANSAndDMA(DAG));
+    MFMAs = orderPlumbMFMAs<const SUnit>(DAG, SeparateTRANS);
 
     constexpr unsigned None = std::numeric_limits<unsigned>::max();
     SmallVector<unsigned> First(DAG.SUnits.size(), None);
@@ -1705,6 +1707,7 @@ public:
       : TII(TII), CoExecHazard(CoExecHazard) {
     MaxLookAhead =
         divideCeil(PlumbModel::LDSReturnLatency + 16, ClocksPerSchedCycle);
+    SeparateTRANS = hasPlumbTRANSAndDMA(DAG);
     if (PlumbLDSReadSlack)
       findFirstMFMAUsers(DAG);
   }
@@ -1730,7 +1733,7 @@ public:
     const MachineInstr &MI = *SU->getInstr();
     if (PlumbLDSDMAIssue && MI.mayLoad() &&
         SIInstrInfo::mayWriteLDSThroughDMA(MI))
-      return AtCycle < std::max(VALUReadReady, MFMAReadReady) ? Hazard
+      return AtCycle < std::max(VALUDMAReady, MFMAReadReady) ? Hazard
                                                               : NoHazard;
     return isDSRead(MI) &&
                    (!canIssueRead(AtCycle) || shouldWaitForMFMA(SU, AtCycle))
@@ -1761,6 +1764,8 @@ public:
           Cycle + PlumbModel::getVALUIssueClocks(MI, TII) + VALUToLDSGap;
       if (CoExecHazard.emittedUnpackedVALU())
         VALUReadReady += ClocksPerSchedCycle;
+      if (!SeparateTRANS || !SIInstrInfo::isTRANS(MI))
+        VALUDMAReady = VALUReadReady;
       PreferredReads = 2;
       return;
     }
@@ -1782,7 +1787,8 @@ public:
 
   void Reset() override {
     Reads.clear();
-    Cycle = VALUReadReady = MFMAReadReady = LDSFree = PreferredReads = 0;
+    Cycle = VALUReadReady = VALUDMAReady = MFMAReadReady = LDSFree =
+        PreferredReads = 0;
     LastIssued = nullptr;
     DeferredRead = nullptr;
     DeferredCycle = WindowEnd = NumIssuedMFMAs = 0;
