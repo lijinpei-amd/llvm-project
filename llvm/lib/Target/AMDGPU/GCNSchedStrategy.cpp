@@ -1480,7 +1480,10 @@ public:
     const bool LoopHeights = PlumbVMEMLoopHeights.getNumOccurrences()
                                  ? PlumbVMEMLoopHeights.getValue()
                                  : !Mixed;
-    const bool Heights = PlumbVMEMTcpFIFOHeights || OverCapacity;
+    const bool FullSelfLoopCopy =
+        PlanHeights && isWholeSelfLoop(*DAG) && CopyBytes >= PlumbVMEMCapacity;
+    const bool Heights =
+        PlumbVMEMTcpFIFOHeights || OverCapacity || FullSelfLoopCopy;
     const bool Boost = Heights && (LoopHeights || !isWholeSelfLoop(*DAG));
     if (Boost && PlumbRegionPlan)
       addCopyExitEdges(*DAG, Loads, Bytes, TII);
