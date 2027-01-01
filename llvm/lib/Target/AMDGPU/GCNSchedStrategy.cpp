@@ -2184,10 +2184,17 @@ bool GCNPlumbSchedStrategy::tryCandidate(SchedCandidate &Cand,
   }
 
   // Avoid spilling by exceeding the register limit.
-  if (DAG->isTrackingPressure() &&
-      tryPressure(TryCand.RPDelta.Excess, Cand.RPDelta.Excess, TryCand, Cand,
-                  RegExcess, TRI, DAG->MF))
-    return TryCand.Reason != NoCand;
+  if (DAG->isTrackingPressure()) {
+    PressureChange TryExcess = TryCand.RPDelta.Excess;
+    PressureChange CandExcess = Cand.RPDelta.Excess;
+    if (TryExcess.isValid() && TryExcess.getUnitInc() == 0)
+      TryExcess = PressureChange();
+    if (CandExcess.isValid() && CandExcess.getUnitInc() == 0)
+      CandExcess = PressureChange();
+    if (tryPressure(TryExcess, CandExcess, TryCand, Cand, RegExcess, TRI,
+                    DAG->MF))
+      return TryCand.Reason != NoCand;
+  }
 
   // Bias PhysReg Defs and copies to their uses and defined respectively.
   if (tryGreater(biasPhysReg(TryCand.SU, TryCand.AtTop),

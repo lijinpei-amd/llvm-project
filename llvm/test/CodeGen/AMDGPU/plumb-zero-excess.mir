@@ -1,0 +1,52 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50-amd-amdhsa -run-pass=machine-scheduler -misched=gcn-plumb \
+# RUN:   -debug-only=machine-scheduler %s -o /dev/null 2>&1 | FileCheck %s
+
+--- |
+  define amdgpu_kernel void @zero_excess_not_penalized() #0 { ret void }
+  define amdgpu_kernel void @positive_excess_penalized() #0 { ret void }
+  attributes #0 = { "amdgpu-waves-per-eu"="8,8" }
+...
+
+# CHECK-LABEL: Machine code for function zero_excess_not_penalized
+# CHECK: Scheduling SU(1) %a:vgpr_32 = V_MOV_B32_e32 1
+# CHECK: Scheduling SU(0) S_NOP 0
+---
+name: zero_excess_not_penalized
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %r0:vreg_512 = IMPLICIT_DEF
+    %r1:vreg_256 = IMPLICIT_DEF
+    %r2:vreg_128 = IMPLICIT_DEF
+    S_BRANCH %bb.1
+  bb.1:
+    S_NOP 0
+    %a:vgpr_32 = V_MOV_B32_e32 1, implicit $exec
+    %b:vgpr_32 = V_ADD_U32_e32 2, %a, implicit $exec
+    %c:vgpr_32 = V_ADD_U32_e32 3, %b, implicit $exec
+    S_NOP 1, implicit %r0, implicit %r1, implicit %r2, implicit %c
+    S_ENDPGM 0
+...
+
+# CHECK-LABEL: Machine code for function positive_excess_penalized
+# CHECK: Scheduling SU(0) S_NOP 0
+# CHECK: Scheduling SU(1) %a:vgpr_32 = V_MOV_B32_e32 1
+---
+name: positive_excess_penalized
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %r0:vreg_512 = IMPLICIT_DEF
+    %r1:vreg_256 = IMPLICIT_DEF
+    %r2:vreg_128 = IMPLICIT_DEF
+    %r3:vgpr_32 = IMPLICIT_DEF
+    S_BRANCH %bb.1
+  bb.1:
+    S_NOP 0
+    %a:vgpr_32 = V_MOV_B32_e32 1, implicit $exec
+    %b:vgpr_32 = V_ADD_U32_e32 2, %a, implicit $exec
+    %c:vgpr_32 = V_ADD_U32_e32 3, %b, implicit $exec
+    S_NOP 1, implicit %r0, implicit %r1, implicit %r2, implicit %r3, implicit %c
+    S_ENDPGM 0
+...
