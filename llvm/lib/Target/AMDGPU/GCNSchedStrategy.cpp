@@ -1803,14 +1803,17 @@ GCNPlumbSchedStrategy::GCNPlumbSchedStrategy(const MachineSchedContext *C)
   RetryStalledTopPick = true;
 }
 
-static bool shouldPreferPlumbVGPRRelief(ScheduleDAGMI &DAG,
-                                       unsigned ArchBank, unsigned AccBank) {
+static bool shouldPreferPlumbVGPRRelief(ScheduleDAGMI &DAG, unsigned ArchBank,
+                                        unsigned AccBank,
+                                        unsigned ArchExcessLimit) {
   const auto &ST = DAG.MF.getSubtarget<GCNSubtarget>();
   const auto &MFI = *DAG.MF.getInfo<SIMachineFunctionInfo>();
   const unsigned Waves = MFI.getWavesPerEU().first;
   const unsigned TotalBudget =
       ST.getMaxNumVGPRs(Waves, MFI.getDynamicVGPRBlockSize());
-  const unsigned ArchBudget = std::min(ArchBank, TotalBudget);
+  const unsigned ArchBudget = std::min(
+      ArchBank == ST.getAddressableNumArchVGPRs() ? ArchExcessLimit : ArchBank,
+      TotalBudget);
   const unsigned AccBudget = std::min(AccBank, TotalBudget);
 
   auto Begin = DAG.begin(), End = DAG.end();
@@ -1877,7 +1880,8 @@ void GCNPlumbSchedStrategy::initialize(ScheduleDAGMI *DAG) {
       Retry ||
       (PlumbPreSchedPressureRelief && ST.hasGFX950Insts() && DAG->getLIS() &&
        DAG->begin() != DAG->end() &&
-       shouldPreferPlumbVGPRRelief(*DAG, ArchVGPRBankLimit, AGPRBankLimit));
+       shouldPreferPlumbVGPRRelief(*DAG, ArchVGPRBankLimit, AGPRBankLimit,
+                                   VGPRExcessLimit));
   // A rejected schedule needs relief before live pressure reaches the floor.
   VGPRReliefFloor =
       PreferVGPRRelief && !Retry ? PlumbReliefMinLiveFixedVGPR : 0;

@@ -35,8 +35,11 @@
   define amdgpu_kernel void @fixed_agpr_excess() #1 { ret void }
   define amdgpu_kernel void @combined_excess() #1 { ret void }
   define amdgpu_kernel void @ready_relief() #1 { ret void }
+  define amdgpu_kernel void @full_bank_excess() #2 { ret void }
+  define amdgpu_kernel void @full_bank_exact_limit() #2 { ret void }
   attributes #0 = { "amdgpu-waves-per-eu"="7,8" }
   attributes #1 = { "amdgpu-waves-per-eu"="8,8" }
+  attributes #2 = { "amdgpu-waves-per-eu"="1,1" "amdgpu-flat-work-group-size"="64,64" }
 ...
 
 # CHECK: flex_fits:%bb.0: waves/EU=7 VGPR=0/36 AGPR=0/36 combined=72/72 relief=0
@@ -111,5 +114,47 @@ body: |
     S_NOP 1, implicit %live
     %n:vgpr_32 = V_MOV_B32_e32 42, implicit $exec
     S_NOP 2, implicit %wide, implicit %n
+    S_ENDPGM 0
+...
+
+# CHECK: full_bank_excess:%bb.0: waves/EU=1 VGPR=254/253 AGPR=0/256 combined=254/512 relief=1
+---
+name: full_bank_excess
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %r0:vreg_1024 = IMPLICIT_DEF
+    %r1:vreg_1024 = IMPLICIT_DEF
+    %r2:vreg_1024 = IMPLICIT_DEF
+    %r3:vreg_1024 = IMPLICIT_DEF
+    %r4:vreg_1024 = IMPLICIT_DEF
+    %r5:vreg_1024 = IMPLICIT_DEF
+    %r6:vreg_1024 = IMPLICIT_DEF
+    %r7:vreg_512 = IMPLICIT_DEF
+    %r8:vreg_256 = IMPLICIT_DEF
+    %r9:vreg_128 = IMPLICIT_DEF
+    %r10:vreg_64 = IMPLICIT_DEF
+    S_NOP 0, implicit %r0, implicit %r1, implicit %r2, implicit %r3, implicit %r4, implicit %r5, implicit %r6, implicit %r7, implicit %r8, implicit %r9, implicit %r10
+    S_ENDPGM 0
+...
+
+# CHECK: full_bank_exact_limit:%bb.0: waves/EU=1 VGPR=253/253 AGPR=0/256 combined=253/512 relief=0
+---
+name: full_bank_exact_limit
+tracksRegLiveness: true
+body: |
+  bb.0:
+    %r0:vreg_1024 = IMPLICIT_DEF
+    %r1:vreg_1024 = IMPLICIT_DEF
+    %r2:vreg_1024 = IMPLICIT_DEF
+    %r3:vreg_1024 = IMPLICIT_DEF
+    %r4:vreg_1024 = IMPLICIT_DEF
+    %r5:vreg_1024 = IMPLICIT_DEF
+    %r6:vreg_1024 = IMPLICIT_DEF
+    %r7:vreg_512 = IMPLICIT_DEF
+    %r8:vreg_256 = IMPLICIT_DEF
+    %r9:vreg_128 = IMPLICIT_DEF
+    %r10:vgpr_32 = IMPLICIT_DEF
+    S_NOP 0, implicit %r0, implicit %r1, implicit %r2, implicit %r3, implicit %r4, implicit %r5, implicit %r6, implicit %r7, implicit %r8, implicit %r9, implicit %r10
     S_ENDPGM 0
 ...
