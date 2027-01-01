@@ -1562,21 +1562,57 @@ public:
   }
 };
 
+static bool hasPlumbTRANSAndDMA(const ScheduleDAGInstrs &DAG) {
+  if (DAG.SUnits.empty() ||
+      !DAG.MF.getSubtarget<GCNSubtarget>().hasGFX950Insts())
+    return false;
+  const auto *MBB = DAG.SUnits.front().getInstr()->getParent();
+  if (!MBB->isSuccessor(MBB))
+    return false;
+
+  bool HasTRANS = false, HasDMA = false;
+  for (const SUnit &SU : DAG.SUnits) {
+    const MachineInstr &MI = *SU.getInstr();
+    HasTRANS |= SIInstrInfo::isTRANS(MI);
+    if (MI.mayLoad() && SIInstrInfo::mayWriteLDSThroughDMA(MI))
+      HasDMA = true;
+    else if (MI.mayLoad() && SIInstrInfo::isVMEM(MI))
+      return false;
+  }
+  return HasTRANS && HasDMA;
+}
+
+template <typename SUnitT, typename DAGTy>
+static SmallVector<SUnitT *> orderPlumbMFMAs(DAGTy &DAG, bool ReorderReady) {
+  SmallVector<SUnitT *> Early, Rest;
+  SmallPtrSet<const SUnit *, 8> ReadySet;
+  for (SUnitT &SU : DAG.SUnits) {
+    if (!SIInstrInfo::isMFMA(*SU.getInstr()))
+      continue;
+    bool Ready = ReorderReady && llvm::all_of(SU.Preds, [&](const SDep &P) {
+                   return ReadySet.contains(P.getSUnit());
+                 });
+    if (Ready)
+      ReadySet.insert(&SU);
+    (Ready ? Early : Rest).push_back(&SU);
+  }
+  Early.append(Rest.begin(), Rest.end());
+  return Early;
+}
+
 class PlumbMFMAOrderMutation : public ScheduleDAGMutation {
 public:
   void apply(ScheduleDAGInstrs *DAG) override {
     SUnit *PrevMFMA = nullptr;
-    for (SUnit &SU : DAG->SUnits) {
-      if (!SIInstrInfo::isMFMA(*SU.getInstr()))
-        continue;
-
+    for (SUnit *Node :
+         orderPlumbMFMAs<SUnit>(*DAG, hasPlumbTRANSAndDMA(*DAG))) {
       if (PrevMFMA) {
         // Keep the pass-count latency even if a data dependency exists.
         SDep Dep(PrevMFMA, SDep::Barrier);
         Dep.setLatency(PrevMFMA->Latency);
-        DAG->addEdge(&SU, Dep);
+        DAG->addEdge(Node, Dep);
       }
-      PrevMFMA = &SU;
+      PrevMFMA = Node;
     }
   }
 };
@@ -1626,19 +1662,16 @@ class PlumbLDSReadHazardRecognizer final : public ScheduleHazardRecognizer {
   }
 
   void findFirstMFMAUsers(const ScheduleDAGMI &DAG) {
-    for (const SUnit &SU : DAG.SUnits)
-      if (SIInstrInfo::isMFMA(*SU.getInstr()))
-        MFMAs.push_back(&SU);
+    MFMAs = orderPlumbMFMAs<const SUnit>(DAG, hasPlumbTRANSAndDMA(DAG));
 
     constexpr unsigned None = std::numeric_limits<unsigned>::max();
     SmallVector<unsigned> First(DAG.SUnits.size(), None);
-    unsigned NextMFMA = MFMAs.size();
+    for (unsigned I = 0; I < MFMAs.size(); ++I)
+      First[MFMAs[I]->NodeNum] = I;
     for (const SUnit &SU : reverse(DAG.SUnits)) {
-      unsigned &User = First[SU.NodeNum];
-      if (SIInstrInfo::isMFMA(*SU.getInstr())) {
-        User = --NextMFMA;
+      if (SIInstrInfo::isMFMA(*SU.getInstr()))
         continue;
-      }
+      unsigned &User = First[SU.NodeNum];
       for (const SDep &Succ : SU.Succs) {
         const SUnit *S = Succ.getSUnit();
         if (!S->isBoundaryNode() && !Succ.isWeak())

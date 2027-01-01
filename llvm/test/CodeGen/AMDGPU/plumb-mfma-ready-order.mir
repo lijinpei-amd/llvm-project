@@ -1,0 +1,124 @@
+# REQUIRES: asserts
+# RUN: llc -mtriple=amdgpu9.50 -run-pass=machine-scheduler -misched=gcn-plumb -misched-print-dags -o /dev/null %s 2>&1 | FileCheck %s
+
+# CHECK-LABEL: ready_chain_first:%bb.1
+# CHECK-LABEL: SU(2): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Predecessors:
+# CHECK:         SU(5): Ord  Latency=4 Barrier
+# CHECK:         Successors:
+# CHECK:         SU(3): Data Latency=4
+# CHECK:         SU(3): Ord  Latency=4 Barrier
+# CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK-NOT:     SU(4): Ord
+# CHECK-LABEL: SU(4): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK:         SU(5): Data Latency=4
+# CHECK:         SU(5): Ord  Latency=4 Barrier
+# CHECK-LABEL: SU(5): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK:         SU(2): Ord  Latency=4 Barrier
+
+---
+name: ready_chain_first
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %0:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %2:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, $vgpr4_vgpr5_vgpr6_vgpr7, %1, 0, 0, 0, implicit $mode, implicit $exec
+    %3:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %4:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %3, 0, 0, 0, implicit $mode, implicit $exec
+    %5:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %2, implicit %4, implicit %5
+...
+
+# CHECK-LABEL: dependent_chain_control:%bb.1
+# CHECK-LABEL: SU(2): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK:         SU(3): Data Latency=4
+# CHECK:         SU(3): Ord  Latency=4 Barrier
+# CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK:         SU(4): Data Latency=4
+# CHECK:         SU(4): Ord  Latency=4 Barrier
+# CHECK-LABEL: SU(4): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK-NOT:     SU(2): Ord
+
+---
+name: dependent_chain_control
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %0:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %2:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %1, 0, 0, 0, implicit $mode, implicit $exec
+    %3:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, %2, 0, 0, 0, implicit $mode, implicit $exec
+    %4:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %3, implicit %4
+...
+
+# CHECK-LABEL: direct_vmem_control:%bb.1
+# CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK:         SU(4): Ord  Latency=4 Barrier
+# CHECK-LABEL: SU(4): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK-NOT:     SU(3): Ord
+
+---
+name: direct_vmem_control
+tracksRegLiveness: true
+body: |
+  bb.0:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    S_BRANCH %bb.1
+  bb.1:
+    successors: %bb.1
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %0:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:av_128_align2 = BUFFER_LOAD_DWORDX4_OFFEN $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec :: (load (s128), addrspace 8)
+    %2:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, %1, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %3:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %4:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    S_BRANCH %bb.1, implicit %2, implicit %3, implicit %4
+...
+
+# CHECK-LABEL: non_loop_control:%bb.0
+# CHECK-LABEL: SU(2): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK:         SU(3): Ord  Latency=4 Barrier
+# CHECK-LABEL: SU(3): {{.*}}V_MFMA_F32_16X16X32_BF16_vgprcd_e64
+# CHECK:         Successors:
+# CHECK-NOT:     SU(2): Ord
+
+---
+name: non_loop_control
+tracksRegLiveness: true
+body: |
+  bb.0:
+    liveins: $vgpr0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, $sgpr0_sgpr1_sgpr2_sgpr3, $m0, $mode, $exec, $asyncmarker
+    BUFFER_LOAD_DWORD_LDS_OFFEN_ASYNC $vgpr0, $sgpr0_sgpr1_sgpr2_sgpr3, 0, 0, 0, 0, implicit $exec, implicit $m0, implicit $asyncmarker :: (load (s32), addrspace 8), (store (s2048), addrspace 3)
+    %0:av_128_align2 = DS_READ_B128_gfx9 $vgpr0, 0, 0, implicit $exec :: (load (s128), addrspace 3)
+    %1:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 %0, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %2:vreg_128_align2 = V_MFMA_F32_16X16X32_BF16_vgprcd_e64 $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr4_vgpr5_vgpr6_vgpr7, $vgpr8_vgpr9_vgpr10_vgpr11, 0, 0, 0, implicit $mode, implicit $exec
+    %3:vgpr_32 = V_EXP_F32_e32 $vgpr0, implicit $mode, implicit $exec
+    S_ENDPGM 0, implicit %1, implicit %2, implicit %3
+...
